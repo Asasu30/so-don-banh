@@ -62,10 +62,10 @@ body.view main{display:block}body.view #out{max-width:900px;margin:auto}body:not
   <p id="g-msg" role="alert" style="font-weight:700"></p>
   <div id="g-owner" hidden style="border-top:1px solid color-mix(in srgb,var(--ink) 30%,transparent);padding-top:14px">
     <p id="g-who">Bạn là chủ sổ?</p>
-    <div class="row"><button type="button" class="quiet" id="g-in" style="padding:0">Đăng nhập bằng Google</button><button type="button" class="quiet" id="g-out" style="padding:0" hidden>Đăng xuất</button></div>
+    <button type="button" class="quiet" id="g-in" style="padding:0">Mở sổ để nhập đơn</button>
   </div>
 </form></section>
-<p id="warn" role="alert" hidden style="margin:0;padding:14px max(16px,4vw);background:var(--hot);color:var(--bg);font-weight:700">Cảnh báo: người lạ đang đọc được đơn hàng. Vào Firebase, mục Firestore, thẻ Rules, dán nội dung file firestore.rules rồi bấm Publish.</p>
+<div id="warn" role="alert" hidden style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px max(16px,4vw);background:var(--hot);color:var(--bg);font-weight:700"><span id="warn-t" style="flex:1 1 240px"></span><button type="button" id="warn-b">Nhập mã mới</button></div>
 <main>
 <section id="enter" aria-labelledby="h-enter">
   <div><h2 id="h-enter">Thêm đơn</h2><label for="paste" class="soft" style="color:inherit;font-weight:500">Dán tin nhắn đặt bánh, một hoặc nhiều khách cùng lúc</label></div>
@@ -120,7 +120,7 @@ dialog h2:focus{outline:0}
 @media(max-width:560px){#toast{bottom:auto;top:12px}dialog{margin:auto 0 0;border-radius:18px 18px 0 0;padding-bottom:calc(22px + env(safe-area-inset-bottom,0px))}}
 @media(min-width:900px){main{grid-template-columns:minmax(340px,5fr) 8fr}#enter{position:sticky;top:0;min-height:calc(100dvh - 76px)}}
 </style>
-<div id="bar"><p id="sum" aria-live="polite">Đang mở sổ…</p><button id="word" class="main" disabled>Xuất</button></div>
+<div id="bar"><p><span id="sum" aria-live="polite">Đang mở sổ…</span><br><span id="sync" class="soft" style="font-weight:500"></span></p><button id="word" class="main" disabled>Xuất</button></div>
 <div id="toast" role="status" hidden><span></span><button class="quiet" hidden>Hoàn tác</button></div>
 
 <dialog id="d-word" aria-labelledby="t-word"><form id="f-word">
@@ -151,6 +151,23 @@ dialog h2:focus{outline:0}
   <div class="row"><button class="main" id="s-go">Bật</button><button type="button" id="s-link">Chép link</button><button type="button" class="quiet" data-close>Đóng</button><button type="button" class="quiet hot" id="s-off" style="margin-left:auto">Tắt xem</button></div>
 </form></dialog>
 
+<dialog id="d-owner" aria-labelledby="t-owner"><form id="f-owner">
+  <h2 id="t-owner" tabindex="-1" autofocus>Mở sổ để nhập đơn</h2>
+  <div id="o-1" class="stackit">
+    <p>Dán mã GitHub của bạn. Mã chỉ lưu trên máy này và chỉ gửi tới GitHub.</p>
+    <label>Mã GitHub<input id="o-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="github_pat_"></label>
+    <p class="soft">Chưa có mã? <a id="o-link" target="_blank" rel="noopener" style="color:inherit;font-weight:700">Tạo mã trên GitHub</a>. Ở Repository access, chọn Only select repositories rồi chọn kho <b id="o-repo"></b>.</p>
+  </div>
+  <div id="o-2" class="stackit" hidden>
+    <p id="o-info"></p>
+    <label>Mật khẩu chủ sổ<input id="o-pw" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="100"></label>
+    <div id="o-make" class="stackit"><div class="row"><button type="button" id="o-copy">Chép mật khẩu</button><button type="button" id="o-new">Tạo mật khẩu khác</button></div>
+    <label class="tick"><input type="checkbox" id="o-kept">Tôi đã cất mật khẩu ở nơi an toàn</label></div>
+  </div>
+  <p id="o-msg" role="alert" class="hot" style="font-weight:700"></p>
+  <div class="row"><button class="main" id="o-go">Tiếp tục</button><button type="button" class="quiet" data-close>Đóng</button></div>
+</form></dialog>
+
 <dialog id="d-edit" aria-labelledby="t-edit"><form id="f-edit">
   <h2 id="t-edit" tabindex="-1" autofocus>Sửa đơn</h2>
   <label>Tên khách<input id="e-name" autocomplete="off"></label>
@@ -174,15 +191,14 @@ dialog h2:focus{outline:0}
     <div id="m-import" hidden style="margin-top:12px"><p id="m-found"></p><button type="button" class="main" id="m-load" style="margin-top:8px">Nhập vào sổ</button></div>
     <p id="m-msg" class="hot" role="status"></p></div>
   <hr>
-  <p class="soft" id="m-email"></p>
-  <div class="row"><button type="button" class="quiet" data-close style="padding:0">Đóng</button><button type="button" class="quiet hot" id="m-out" style="margin-left:auto">Đăng xuất</button></div>
+  <p class="soft">Đăng xuất sẽ xóa mã GitHub và khóa của sổ khỏi máy này. Đơn trên GitHub vẫn còn.</p>
+  <div class="row"><button type="button" class="quiet" data-close style="padding:0">Đóng</button><button type="button" class="quiet" id="m-token">Đổi mã GitHub</button><button type="button" class="quiet hot" id="m-out" style="margin-left:auto">Đăng xuất</button></div>
 </div></dialog>
 
-<script src="config.js"></script>
-<script src="cloud.js"></script>
+<script src="share.js"></script>
+<script src="github.js"></script>
 <script src="parse.js"></script>
 <script src="word.js"></script>
-<script src="share.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,506 @@
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const remember = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem('banh.' + k)); localStorage.setItem('banh.' + k, JSON.stringify(v)); } catch { return null; } };
+
+// ---------- state ----------
+const { db } = Book;
+let ready = false;
+let lists = [], orders = [], listId = remember('list'), stopOrders = null;
+let learned = { types: [], alias: {} };       // cakes and spellings the user has taught the page
+let picks = {};                                // unknown cake text -> chosen cake, while previewing
+let joins = {};                                // preview order -> existing order it is merged into
+let editing = null;
+let viewer = false;                            // opened with the password, read only
+
+const colours = new Map(BASE_CAKES);
+const names = () => [...BASE_CAKES.map(c => c[0]), ...learned.types];
+const catalog = () => ({ names: names(), alias: learned.alias });
+const list = () => lists.find(l => l.id === listId);
+
+// ---------- storage ----------
+const save = (path, data) => db.doc(path).set(data);
+const drop = path => db.doc(path).delete();
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const strip = ({ id, ...d }) => d;
+const orderPath = id => `lists/${listId}/orders/${id}`;
+
+function gotLists(a) {
+  lists = a.sort((x, y) => (y.at || 0) - (x.at || 0));
+  openList(list() ? listId : lists[0]?.id || null);
+  drawLists(); drawAll();
+}
+// Stored values are data from elsewhere: keep only the fields and kinds the page expects.
+const text = x => typeof x === 'string' ? x : '';
+const cleanOrder = o => ({ id: String(o.id), name: text(o.name), note: text(o.note), via: text(o.via), phone: text(o.phone), at: Number(o.at) || 0,
+  items: o.items.filter(i => i && typeof i.c === 'string' && Number(i.q) > 0).map(i => ({ c: i.c, q: Math.round(Number(i.q)) })) });
+function gotOrders(a) {
+  orders = a.filter(o => Array.isArray(o.items)).map(cleanOrder).sort((x, y) => (x.at || 0) - (y.at || 0) || (x.id < y.id ? -1 : 1));
+  drawAll(); drawPreview();
+}
+function openList(id) {
+  if (viewer) { listId = id; remember('list', id); return gotOrders(seen.get(id)?.orders || []); }
+  if (id === listId && stopOrders) return;
+  listId = id; remember('list', id);
+  stopOrders?.(); stopOrders = null; orders = [];
+  if (!id) return;
+  stopOrders = db.collection(`lists/${id}/orders`).onSnapshot(
+    s => { if (id === listId) gotOrders(s.docs.map(x => ({ id: x.id, ...x.data() }))); },
+    () => toast('Mất kết nối với sổ. Mở lại trang để thử lại.'));
+}
+
+function nextDay() {
+  const d = new Date(); d.setDate(d.getDate() + 1);
+  return ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][d.getDay()];
+}
+async function makeList(title) {
+  const id = newId();
+  await save(`lists/${id}`, { title, at: Date.now() });
+  if (!lists.some(l => l.id === id)) lists.unshift({ id, title, at: Date.now() });
+  openList(id); drawLists(); drawAll();
+  return id;
+}
+
+// ---------- drawing ----------
+function cakeStyle(name) {
+  let c = colours.get(name);
+  if (!c) { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; c = [`hsl(${h} 60% 62%)`]; colours.set(name, c); }
+  const w = 100 / c.length;
+  return `background:repeating-linear-gradient(#0000 0 5px,#fff8 5px 7px),linear-gradient(90deg,${c.map((x, i) => `${x} ${i * w}% ${(i + 1) * w}%`).join(',')})`;
+}
+function drawLists() {
+  $('list').hidden = !lists.length;
+  $('list').innerHTML = lists.map(l => `<option value="${esc(l.id)}"${l.id === listId ? ' selected' : ''}>${esc(l.title)}</option>`).join('');
+}
+function drawAll() {
+  const total = orders.reduce((a, o) => a + countOf(o), 0);
+  $('sum').textContent = !ready ? 'Đang mở sổ…' : `${total} bánh, ${orders.length} khách`;
+  $('word').disabled = !orders.length; $('copy').hidden = !orders.length; $('find').hidden = orders.length < 2; $('s-people').hidden = !orders.length;
+  $('total').innerHTML = orders.length ? `<strong>${total}</strong> bánh cho ${orders.length} khách` : '';
+  $('board').innerHTML = orders.length ? tally(orders, names()).map(r => `<li><span class="n">${r.q}</span><div><b>${esc(r.name)}</b>
+    <div class="cakes" aria-hidden="true">${`<i class="cake" style="${cakeStyle(r.name)}"></i>`.repeat(Math.min(r.q, 60))}</div>
+    <p class="soft">${r.who.map(w => esc(w.name || 'Chưa có tên').replace(/ /g, '&nbsp;') + (w.q > 1 ? `&nbsp;(x${w.q})` : '')).join(', ')}</p></div></li>`).join('')
+    : `<li class="empty" style="display:block">${ready ? 'Chưa có đơn nào. Dán tin nhắn đặt bánh vào ô vàng, số lượng từng loại sẽ hiện ở đây.' : 'Đang mở sổ…'}</li>`;
+  drawPeople();
+}
+function drawPeople() {
+  const f = plain($('find').value);
+  const rows = orders.map((o, i) => [o, i]).filter(([o]) => !f || plain([o.name, o.note, o.via, o.phone, ...o.items.map(x => x.c)].join(' ')).includes(f));
+  $('people').innerHTML = rows.map(([o, i]) => {
+    const bad = phoneProblem(o.phone);
+    const meta = [o.note, o.via, o.phone].filter(Boolean).map(esc).join(' · ');
+    return `<li><span class="i">${i + 1}</span><div><b>${esc(o.name || 'Chưa có tên')}</b>
+      ${meta ? `<p class="soft meta">${meta}${bad ? ` <span class="hot">(${bad})</span>` : ''}</p>` : ''}
+      <p>${o.items.map(x => `${x.q}&nbsp;${esc(x.c).replace(/ /g, '&nbsp;')}`).join(', ')}</p></div>
+      <button class="quiet" data-edit="${esc(o.id)}" aria-label="Sửa đơn ${esc(o.name)}">Sửa</button></li>`;
+  }).join('') || (orders.length ? '<li class="empty" style="display:block">Không tìm thấy khách nào.</li>' : '');
+}
+
+const keyOf = (o, i) => i + '|' + plain(o.name) + '|' + o.phone;
+const cakeFor = it => it.how === 'new' && picks[it.key] ? picks[it.key] : it.name;
+let parsed = [];
+function drawPreview() {
+  const text = $('paste').value;
+  parsed = text.trim() ? parseOrders(text, catalog()) : [];
+  const good = parsed.filter(o => o.items.length);
+  $('clear').hidden = !text;
+  $('add').disabled = !good.length || !ready;
+  const n = good.reduce((a, o) => a + o.items.reduce((s, i) => s + i.q, 0), 0);
+  $('add').textContent = good.length ? `Thêm ${good.length > 1 ? good.length + ' khách, ' : ''}${n} bánh` : 'Thêm vào danh sách';
+  $('preview').innerHTML = parsed.map((o, i) => {
+    const meta = [o.note, o.via, o.phone].filter(Boolean).map(esc).join(' · '), bad = phoneProblem(o.phone);
+    const head = `<div><b>${esc(o.name || 'Chưa có tên')}</b>${meta ? ` <span class="soft">${meta}</span>` : ''}${bad ? ` <span class="hot">Số điện thoại ${bad}</span>` : ''}</div>`;
+    if (!o.items.length) return `<li>${head}<p class="soft">Chưa thấy bánh nào nên dòng này sẽ được bỏ qua.</p></li>`;
+    const same = findSame(o, orders), k = keyOf(o, i);
+    return `<li>${head}${o.items.map(it => {
+      const note = it.how === 'near' ? `<span class="soft">đọc từ “${esc(it.raw)}”</span>` : '';
+      if (it.how !== 'new') return `<div class="it"><span>${it.q} ${esc(it.name)}</span>${note}</div>`;
+      return `<div><label for="p-${esc(it.key).replace(/ /g, '-')}-${i}"><span class="hot">${it.q} ${esc(it.raw)}</span> là loại nào?</label><select id="p-${esc(it.key).replace(/ /g, '-')}-${i}" data-pick="${esc(it.key)}">
+        <option value="">Loại mới: ${esc(it.name)}</option>${names().map(x => `<option${picks[it.key] === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`;
+    }).join('')}${same ? `<label class="tick"><input type="checkbox" data-join="${esc(k)}" data-id="${esc(same.id)}"${joins[k] ? ' checked' : ''}>Đã có ${esc(same.name)} ở số ${orders.indexOf(same) + 1}. Gộp vào đơn đó</label>` : ''}</li>`;
+  }).join('');
+}
+
+let toastTimer;
+function toast(msg, undo) {
+  const t = $('toast'), b = t.querySelector('button');
+  t.querySelector('span').textContent = msg; b.hidden = !undo;
+  b.onclick = () => { t.hidden = true; undo(); };
+  t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, undo ? 9000 : 5000);
+}
+const failed = () => toast('Chưa lưu được. Kiểm tra mạng rồi thử lại.');
+
+// ---------- learning cake names ----------
+async function learn(items) {
+  const next = { types: [...learned.types], alias: { ...learned.alias } };
+  let changed = false;
+  for (const it of items) {
+    if (it.how !== 'new') continue;
+    if (picks[it.key]) { next.alias[it.key] = picks[it.key]; changed = true; }
+    else if (![...names(), ...next.types].includes(it.name)) { next.types.push(it.name); changed = true; }
+  }
+  if (changed) { await save('config/cakes', next); learned = next; }
+}
+
+// ---------- actions ----------
+$('paste').addEventListener('input', () => { remember('draft', $('paste').value); drawPreview(); });
+$('preview').addEventListener('change', e => {
+  const { pick, join, id } = e.target.dataset;
+  if (pick !== undefined) picks[pick] = e.target.value;
+  if (join !== undefined) { if (e.target.checked) joins[join] = id; else delete joins[join]; }
+});
+$('clear').onclick = () => { $('paste').value = ''; remember('draft', ''); picks = {}; joins = {}; drawPreview(); $('paste').focus(); };
+
+$('add').onclick = async () => {
+  const good = parsed.map((o, i) => [o, keyOf(o, i)]).filter(([o]) => o.items.length);
+  if (!good.length) return;
+  $('add').disabled = true;
+  const undo = [];
+  try {
+    if (!list()) await makeList(nextDay());
+    const at = listId;
+    await learn(good.flatMap(([o]) => o.items));
+    let t = Math.max(Date.now(), ...orders.map(o => (o.at || 0) + 1));
+    const changed = new Map();
+    for (const [o, k] of good) {
+      const items = o.items.map(i => ({ c: cakeFor(i), q: i.q }));
+      const into = joins[k] && (changed.get(joins[k]) || orders.find(x => x.id === joins[k]));
+      const rec = into
+        ? { ...into, items: mergeItems([...into.items, ...items]), phone: into.phone || o.phone, via: into.via || o.via, note: [into.note, o.note].filter(Boolean).join(', ') }
+        : { id: newId(), name: o.name, note: o.note, via: o.via, phone: o.phone, items: mergeItems(items), at: t++ };
+      const path = `lists/${at}/orders/${rec.id}`;
+      undo.push(into ? () => save(path, strip(into)) : () => drop(path));
+      changed.set(rec.id, rec);
+      await save(path, strip(rec));
+    }
+    $('paste').value = ''; remember('draft', ''); picks = {}; joins = {};
+    toast(good.length === 1 ? `Đã thêm đơn ${good[0][0].name || 'chưa có tên'}` : `Đã thêm ${good.length} đơn`,
+      async () => { try { for (const f of undo.reverse()) await f(); toast('Đã hoàn tác'); } catch { failed(); } });
+  } catch { failed(); }
+  drawPreview();
+};
+
+// One line per cake: "Ngàn lớp 30"
+const cakeText = () => tally(orders, names()).map(x => `${x.name} ${x.q}`).join('\n');
+
+$('list').onchange = e => { openList(e.target.value); drawAll(); };
+$('find').oninput = drawPeople;
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(cakeText()); toast('Đã chép danh sách cần làm'); } catch { toast('Không chép được trên máy này. Bấm Xuất, chọn Văn bản rồi chép tay.'); }
+};
+document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
+
+$('people').onclick = e => {
+  if (viewer) return;
+  const id = e.target.dataset.edit, o = id && orders.find(x => x.id === id);
+  if (!o) return;
+  editing = o;
+  $('e-name').value = o.name; $('e-phone').value = o.phone; $('e-via').value = o.via; $('e-note').value = o.note;
+  $('e-items').value = o.items.map(i => `${i.q} ${i.c}`).join('\n'); $('e-msg').textContent = '';
+  $('d-edit').showModal();
+};
+$('f-edit').onsubmit = async e => {
+  e.preventDefault();
+  const read = parseOrders('x\n' + $('e-items').value, catalog()), items = read.flatMap(o => o.items);
+  if (!items.length) { $('e-msg').textContent = 'Ghi ít nhất một loại bánh, ví dụ: 2 Dừa nướng.'; return; }
+  if (read.length > 1 || read[0].note) { $('e-msg').textContent = 'Có dòng thiếu số lượng. Ghi như: 1 Dừa nướng.'; return; }
+  const before = editing;
+  try {
+    picks = {}; await learn(items);
+    await save(orderPath(before.id), { ...strip(before), name: $('e-name').value.trim(), phone: phoneDigits($('e-phone').value), via: $('e-via').value, note: $('e-note').value.trim(), items: mergeItems(items.map(i => ({ c: i.name, q: i.q }))) });
+    $('d-edit').close();
+    const path = orderPath(before.id);
+    toast('Đã lưu đơn', () => save(path, strip(before)).catch(failed));
+  } catch { $('e-msg').textContent = 'Chưa lưu được. Kiểm tra mạng rồi bấm lại.'; }
+};
+$('e-del').onclick = async () => {
+  const o = editing, path = orderPath(o.id);
+  try { await drop(path); $('d-edit').close(); toast(`Đã xóa đơn ${o.name}`, () => save(path, strip(o)).catch(failed)); }
+  catch { $('e-msg').textContent = 'Chưa xóa được. Kiểm tra mạng rồi bấm lại.'; }
+};
+
+function drawManage() {
+  $('m-new').value = lists.some(l => l.title === nextDay()) ? '' : nextDay(); $('m-cur').hidden = !list(); $('m-name').value = list()?.title || '';
+  $('m-del').textContent = 'Xóa danh sách này'; $('m-del').dataset.sure = '';
+  const a = [...Object.entries(learned.alias).map(([k, v]) => [`“${k}” là ${v}`, 'a', k]), ...learned.types.map(t => [t, 't', t])];
+  $('m-learn').hidden = !a.length;
+  $('learned').innerHTML = a.map(([t, kind, k]) => `<li><span>${esc(t)}</span><button class="quiet" data-kind="${kind}" data-k="${esc(k)}">Bỏ</button></li>`).join('');
+}
+$('manage').onclick = () => { drawManage(); $('d-manage').showModal(); };
+$('f-new').onsubmit = async e => { e.preventDefault(); const t = $('m-new').value.trim(); if (!t || !ready) return; try { await makeList(t); $('d-manage').close(); toast(`Đã tạo danh sách ${t}`); } catch { failed(); } };
+$('f-name').onsubmit = async e => { e.preventDefault(); const t = $('m-name').value.trim(), l = list(); if (!t || !l) return; try { await save(`lists/${l.id}`, { ...strip(l), title: t }); $('d-manage').close(); toast('Đã đổi tên'); } catch { failed(); } };
+$('m-del').onclick = async () => {
+  const b = $('m-del'), l = list();
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = `Bấm lần nữa để xóa ${orders.length} đơn`; return; }
+  const old = orders.map(o => ({ ...o }));
+  try {
+    for (const o of old) await drop(`lists/${l.id}/orders/${o.id}`);
+    await drop(`lists/${l.id}`);
+    $('d-manage').close();
+    toast(`Đã xóa danh sách ${l.title}`, async () => { try { await save(`lists/${l.id}`, strip(l)); for (const o of old) await save(`lists/${l.id}/orders/${o.id}`, strip(o)); openList(l.id); drawLists(); drawAll(); } catch { failed(); } });
+  } catch { failed(); }
+};
+$('learned').onclick = async e => {
+  const { kind, k } = e.target.dataset; if (!kind) return;
+  const next = { types: learned.types.filter(t => !(kind === 't' && t === k)), alias: Object.fromEntries(Object.entries(learned.alias).filter(([a, v]) => !(kind === 'a' && a === k) && !(kind === 't' && v === k))) };
+  try { await save('config/cakes', next); learned = next; drawManage(); drawAll(); drawPreview(); } catch { failed(); }
+};
+
+// ---------- export: a Word file, or plain text to paste ----------
+const download = (filename, data) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data])); a.download = filename;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+const OPTS = ['byCake', 'byCustomer', 'phone', 'notes', 'phoneCheck'];
+let lib;
+const loadLib = () => lib ||= new Promise((ok, no) => {
+  const s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/docx@9.5.1/dist/index.iife.js';
+  s.onload = () => ok(window.docx); s.onerror = () => { lib = null; no(new Error('lib')); };
+  document.head.append(s);
+});
+const fileName = t => (`Tong hop banh ${t}`).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^\w .-]+/g, ' ').replace(/\s+/g, ' ').trim() + '.docx';
+const asText = () => $('w-asText').checked;
+function drawKind() {
+  const t = asText();
+  $('w-textbox').hidden = !t; $('w-titlebox').hidden = $('w-ticks').hidden = t;
+  $('w-go').textContent = t ? 'Chép văn bản' : 'Tải file Word'; $('w-msg').textContent = '';
+  if (!t) loadLib().catch(() => {});
+}
+$('w-asWord').onchange = $('w-asText').onchange = () => { remember('kind', asText() ? 'text' : 'word'); drawKind(); };
+$('word').onclick = () => {
+  $(remember('kind') === 'text' ? 'w-asText' : 'w-asWord').checked = true;
+  $('w-text').value = cakeText(); $('w-text').rows = Math.min(16, $('w-text').value.split('\n').length);
+  const o = { byCake: true, byCustomer: true, phone: false, notes: true, phoneCheck: true, ...remember('word') };
+  OPTS.forEach(k => { $('w-' + k).checked = o[k]; });
+  $('w-title').value = list()?.title || ''; $('w-msg').textContent = ''; $('w-go').disabled = false;
+  drawKind(); $('d-word').showModal();
+};
+$('f-word').onsubmit = async e => {
+  e.preventDefault();
+  if (asText()) {
+    try { await navigator.clipboard.writeText($('w-text').value); $('d-word').close(); toast('Đã chép văn bản'); }
+    catch { $('w-text').focus(); $('w-text').select(); $('w-msg').textContent = 'Máy này không cho chép tự động. Chữ đã được chọn sẵn, bạn bấm Sao chép.'; }
+    return;
+  }
+  const opts = Object.fromEntries(OPTS.map(k => [k, $('w-' + k).checked])), title = $('w-title').value.trim();
+  remember('word', opts);
+  if (!opts.byCake && !opts.byCustomer) { $('w-msg').textContent = 'Chọn ít nhất một bảng.'; return; }
+  $('w-go').disabled = true; $('w-msg').textContent = 'Đang tạo file…';
+  try {
+    const d = await loadLib();
+    const blob = await d.Packer.toBlob(buildWord(d, { title, orders, names: names(), opts }, { tally, countOf, phoneProblem }));
+    download(fileName(title), blob);
+    $('d-word').close(); toast(`Đã xuất ${fileName(title)}`);
+  } catch (err) {
+    $('w-msg').textContent = err?.message === 'lib' ? 'Chưa tải được phần tạo Word. Kiểm tra mạng rồi bấm lại.'
+      : 'Chưa tạo được file. Bấm lại để thử.';
+  }
+  $('w-go').disabled = false;
+};
+
+// ---------- sharing with a password (owner) ----------
+const LINK = location.origin + location.pathname;
+function drawShare() {
+  const v = Book.view, on = !!v;
+  $('s-msg').textContent = ''; $('s-go').disabled = false;
+  $('s-state').textContent = on ? 'Đang bật.' : 'Đang tắt. Đã có sẵn một mật khẩu mạnh, bấm Bật để dùng.';
+  $('s-pw').value = on ? v.password : Lock.makePassword();
+  $('s-phone').checked = on ? v.phone : true;
+  $('s-go').textContent = on ? 'Lưu thay đổi' : 'Bật'; $('s-off').hidden = !on; $('s-link').hidden = !on;
+}
+const copyText = async (t, ok, box, msg) => { try { await navigator.clipboard.writeText(t); msg.textContent = ''; toast(ok); } catch { box?.focus(); box?.select(); msg.textContent = box ? 'Chữ đã được chọn sẵn, bạn bấm Sao chép.' : t; } };
+$('share').onclick = () => { drawShare(); $('d-share').showModal(); };
+$('s-new').onclick = () => { $('s-pw').value = Lock.makePassword(); };
+$('s-copy').onclick = () => copyText($('s-pw').value, 'Đã chép mật khẩu', $('s-pw'), $('s-msg'));
+$('s-link').onclick = () => copyText(LINK, 'Đã chép link', null, $('s-msg'));
+$('f-share').onsubmit = async e => {
+  e.preventDefault();
+  const password = $('s-pw').value.trim(), phone = $('s-phone').checked;
+  if (password.length < 8) { $('s-msg').textContent = 'Mật khẩu cần ít nhất 8 ký tự.'; return; }
+  $('s-go').disabled = true; $('s-state').textContent = 'Đang mã hóa và lưu…';
+  try { await Book.setView({ password, phone }); drawShare(); toast('Đã bật xem bằng mật khẩu'); }
+  catch (err) { drawShare(); $('s-msg').textContent = `${why(err)} App sẽ tự lưu lại khi được.`; }
+};
+$('s-off').onclick = async () => {
+  try { await Book.setView(null); $('d-share').close(); toast('Đã tắt. Người xem không mở được bản mới nữa.'); }
+  catch (err) { $('s-msg').textContent = `${why(err)} App sẽ tự lưu lại khi được.`; }
+};
+
+// ---------- opening the book (owner) ----------
+const why = e => ({
+  offline: 'Không có mạng.', token: 'Mã GitHub sai hoặc đã hết hạn.', busy: 'GitHub đang giới hạn lượt truy cập, thử lại sau ít phút.',
+  denied: 'Mã GitHub chưa có quyền ghi. Tạo lại mã với kho này và quyền Contents: Read and write.',
+  norepo: `Không thấy kho ${Book.owner}/${Book.repo}.`, empty: 'Kho chưa có file nào.', password: 'Mật khẩu chủ sổ không đúng.',
+  full: 'Sổ đã đầy. Tải bản sao lưu rồi xóa bớt danh sách cũ.', gone: 'Không thấy file của sổ trên GitHub.',
+}[e?.code] || `GitHub báo lỗi ${e?.status || ''}.`);
+let token = '', step = 1, fresh = false;
+function askOwner(retoken) {
+  step = 1; token = ''; $('o-1').hidden = false; $('o-2').hidden = true; $('o-token').value = ''; $('o-msg').textContent = '';
+  $('t-owner').textContent = retoken ? 'Đổi mã GitHub' : 'Mở sổ để nhập đơn'; $('o-go').textContent = retoken ? 'Lưu mã' : 'Tiếp tục'; $('o-go').disabled = false;
+  $('o-repo').textContent = Book.repo;
+  $('o-link').href = `https://github.com/settings/personal-access-tokens/new?name=So+don+banh&description=Ghi+don+vao+kho+${encodeURIComponent(Book.repo)}&target_name=${encodeURIComponent(Book.owner)}&expires_in=366&contents=write`;
+  $('d-owner').showModal();
+}
+$('g-in').onclick = () => askOwner(false);
+$('m-token').onclick = () => { $('d-manage').close(); askOwner(true); };
+$('warn-b').onclick = () => askOwner(true);
+$('o-new').onclick = () => { $('o-pw').value = Lock.makePassword(); $('o-kept').checked = false; };
+$('o-copy').onclick = () => copyText($('o-pw').value, 'Đã chép mật khẩu', $('o-pw'), $('o-msg'));
+$('f-owner').onsubmit = async e => {
+  e.preventDefault();
+  const say = t => { $('o-msg').textContent = t; };
+  if (step === 2 && $('o-pw').value.trim().length < 8) return say('Mật khẩu cần ít nhất 8 ký tự.');
+  if (step === 2 && fresh && !$('o-kept').checked) return say('Cất mật khẩu trước rồi đánh dấu vào ô. Quên mật khẩu này thì không ai mở lại sổ được.');
+  if (step === 1 && !(token = $('o-token').value.trim())) return say('Dán mã GitHub vào ô.');
+  $('o-go').disabled = true; say('Đang kiểm tra…');
+  try {
+    if (step === 1) {
+      const { exists } = await Book.check(token);
+      if (Book.hasKey() && exists) { Book.setToken(token); location.reload(); return; }
+      step = 2; fresh = !exists; say('');
+      $('o-1').hidden = true; $('o-2').hidden = false; $('o-make').hidden = !fresh;
+      $('o-pw').type = fresh ? 'text' : 'password'; $('o-pw').value = fresh ? Lock.makePassword() : ''; $('o-kept').checked = false;
+      $('t-owner').textContent = fresh ? 'Tạo mật khẩu chủ sổ' : 'Nhập mật khẩu chủ sổ';
+      $('o-info').textContent = fresh ? 'Mật khẩu này mở toàn bộ sổ khi bạn dùng máy khác. Chỉ mình bạn giữ, đừng gửi cho người xem. Quên là không mở lại được.' : 'Nhập mật khẩu bạn đã cất khi tạo sổ.';
+      $('o-go').textContent = fresh ? 'Tạo sổ' : 'Mở sổ';
+    } else {
+      await (fresh ? Book.create(token, $('o-pw').value) : Book.enter(token, $('o-pw').value));
+      location.reload(); return;
+    }
+  } catch (err) { say(why(err)); }
+  $('o-go').disabled = false;
+};
+$('m-out').onclick = async () => {
+  const b = $('m-out');
+  if (Book.dirty && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Còn đơn chưa lưu, vẫn đăng xuất'; return; }
+  Book.leave(); remember('editor', false); location.reload();
+};
+
+// ---------- reading with the password (visitor) ----------
+const seen = new Map();                        // list id -> opened list
+let box = null, viewKey = null;
+const mode = m => { document.body.className = m; };
+function gate(info, form) {
+  // Nothing already opened stays on the page once it is locked again.
+  seen.clear(); lists = []; orders = []; $('w-text').value = ''; drawLists(); drawAll();
+  document.querySelectorAll('dialog[open]').forEach(d => { if (d.id !== 'd-owner') d.close(); });
+  mode('lock'); $('g-form').style.display = form ? 'grid' : 'none'; $('h-gate').textContent = form ? 'Nhập mật khẩu để xem đơn' : 'Chưa xem được sổ'; $('g-info').textContent = info;
+}
+async function unlock(key) {
+  const d = box && await Book.openView(key, box);
+  if (!d) return false;
+  viewKey = key; seen.clear();
+  for (const l of d.lists) seen.set(String(l.id), { title: text(l.title), at: Number(l.at) || 0, orders: Array.isArray(l.orders) ? l.orders : [] });
+  ready = true; mode('view'); stamp();
+  gotLists([...seen].map(([id, l]) => ({ id, title: l.title, at: l.at })));
+  return true;
+}
+let lastLook = 0, saved = 0;
+const stamp = () => { $('sync').textContent = `Bản lúc ${new Date(saved).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}`; };
+async function look() {
+  lastLook = Date.now();
+  let file;
+  try { file = await Book.fetchPublic(); }
+  catch (e) { if (viewKey) $('sync').textContent = 'Chưa cập nhật được, đang hiện bản cũ'; else gate(why(e) + ' Tải lại trang để thử lại.', false); return; }
+  const old = box; box = file?.view || null;
+  if (!box) { viewKey = null; return gate('Chủ sổ chưa bật xem bằng mật khẩu, hoặc đã tắt.', false); }
+  saved = Number(file.t) || 0; if (viewKey) stamp();
+  if (old && old.d === box.d) return;
+  const kept = remember('view');
+  if (viewKey && old.salt === box.salt && await unlock(viewKey)) return;
+  if (kept && kept.salt === box.salt && await unlock(kept.key)) return;
+  viewKey = null;
+  gate(old ? 'Mật khẩu đã đổi. Hỏi chủ sổ mật khẩu mới.' : 'Hỏi chủ sổ nếu bạn chưa có mật khẩu.', true);
+}
+$('g-show').onchange = e => { $('g-pw').type = e.target.checked ? 'text' : 'password'; };
+$('f-gate').onsubmit = async e => {
+  e.preventDefault();
+  const pw = $('g-pw').value; if (!pw.trim() || !box) return;
+  $('g-go').disabled = true; $('g-msg').textContent = 'Đang mở…';
+  const { salt, iter } = box, key = await Lock.keyFrom(pw, salt, Math.min(Number(iter) || Lock.ITER, 5e6));
+  if (await unlock(key)) { $('g-msg').textContent = ''; $('g-pw').value = ''; if ($('g-keep').checked) remember('view', { salt, key }); }
+  else { $('g-msg').textContent = 'Mật khẩu không đúng.'; $('g-pw').select(); }
+  $('g-go').disabled = false;
+};
+
+// ---------- backup file ----------
+$('m-export').onclick = async () => {
+  try {
+    const out = { v: 1, cakes: learned, lists: [] };
+    for (const l of lists) out.lists.push({ ...l, orders: (await db.collection(`lists/${l.id}/orders`).get()).docs.map(x => cleanOrder({ items: [], ...x.data(), id: x.id })) });
+    download('so-don-banh-sao-luu.json', JSON.stringify(out, null, 1));
+  } catch { $('m-msg').textContent = 'Chưa tải được. Kiểm tra mạng rồi bấm lại.'; }
+};
+let incoming = null;
+$('m-pick').onclick = () => $('m-file').click();
+$('m-file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; incoming = null; $('m-import').hidden = true; $('m-msg').textContent = '';
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text()), okId = x => /^[\w-]{1,80}$/.test(x);
+    const ls = d.lists.filter(l => okId(l.id)).map(l => ({ id: l.id, title: text(l.title), at: Number(l.at) || Date.now(), orders: l.orders.filter(o => okId(o.id) && Array.isArray(o.items)).map(cleanOrder) }));
+    if (!ls.length) throw 0;
+    incoming = { lists: ls, types: (d.cakes?.types || []).filter(t => typeof t === 'string'), alias: d.cakes?.alias || {} };
+    $('m-found').textContent = `Có ${ls.length} danh sách, ${ls.reduce((a, l) => a + l.orders.length, 0)} đơn. Đơn trùng mã sẽ được ghi đè.`;
+    $('m-import').hidden = false;
+  } catch { $('m-msg').textContent = 'File này không phải bản sao lưu của sổ.'; }
+};
+$('m-load').onclick = async () => {
+  $('m-load').disabled = true;
+  try {
+    const next = { types: [...new Set([...learned.types, ...incoming.types])], alias: { ...incoming.alias, ...learned.alias } };
+    if (incoming.types.length || Object.keys(incoming.alias).length) await save('config/cakes', next);
+    for (const { orders: os, id, ...l } of incoming.lists) {
+      await save(`lists/${id}`, l);
+      for (let i = 0; i < os.length; i += 10) await Promise.all(os.slice(i, i + 10).map(o => save(`lists/${id}/orders/${o.id}`, strip(o))));
+    }
+    const n = incoming.lists.reduce((a, l) => a + l.orders.length, 0);
+    openList(incoming.lists[0].id); drawLists(); $('m-import').hidden = true; $('d-manage').close(); toast(`Đã nhập ${n} đơn`);
+  } catch { $('m-msg').textContent = 'Chưa nhập hết. Kiểm tra mạng rồi bấm lại.'; }
+  $('m-load').disabled = false;
+};
+
+
+// ---------- start ----------
+const SYNC = { waiting: 'Chờ lưu…', saving: 'Đang lưu…', saved: 'Đã lưu lên GitHub' };
+function showStatus(s) {
+  $('sync').textContent = SYNC[s] || 'Chưa lưu lên GitHub, đơn vẫn giữ trên máy này';
+  const stuck = ['token', 'denied', 'full'].includes(s);
+  $('warn').style.display = stuck ? 'flex' : 'none'; $('warn').hidden = !stuck;
+  if (stuck) { $('warn-t').textContent = why({ code: s }); $('warn-b').hidden = s === 'full'; }
+}
+async function start() {
+  $('paste').value = remember('draft') ?? '';
+  $('warn').style.display = 'none';
+  drawAll(); drawPreview();
+  if (!Lock.usable() || typeof CompressionStream === 'undefined') return gate('Trình duyệt này quá cũ để mở sổ. Cập nhật hoặc dùng Chrome, Safari bản mới.', false);
+  if (!Book.owner) return gate('Trang này chỉ chạy trên GitHub Pages, ở địa chỉ dạng ten.github.io/ten-kho.', false);
+  if (Book.isOwner()) {
+    mode('');
+    Book.onStatus = showStatus;
+    try { await Book.open(); }
+    catch (e) {
+      if (e.code === 'token') { gate(why(e), false); $('g-owner').hidden = false; $('g-who').textContent = 'Tạo mã mới rồi bấm bên dưới.'; }
+      else gate(why(e) + ' Tải lại trang để thử lại.', false);
+      return;
+    }
+    ready = true; $('share').hidden = false;
+    db.doc('config/cakes').onSnapshot(s => {
+      const d = s.exists ? s.data() : {};
+      learned = { types: Array.isArray(d.types) ? d.types.filter(t => typeof t === 'string') : [], alias: { ...(d.alias || {}) } };
+      drawAll(); drawPreview();
+    });
+    db.collection('lists').onSnapshot(s => { gotLists(s.docs.map(x => ({ id: x.id, title: text(x.data().title), at: Number(x.data().at) || 0 }))); drawPreview(); });
+    return;
+  }
+  viewer = true; $('g-owner').hidden = false;
+  await look();
+  setInterval(() => { if (!document.hidden) look(); }, 180000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLook > 60000) look(); });
+}
+start();
+}
