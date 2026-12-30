@@ -1,0 +1,20 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Thay bằng Gmail của bạn, viết chữ thường. Thêm người nhập đơn: ['a@gmail.com', 'b@gmail.com']
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['EMAIL_CUA_BAN@gmail.com'];
+    }
+    // Bản đã mã hóa: ai cũng tải được, nhưng cần mật khẩu mới đọc được.
+    match /share/{box} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+    // Mọi thứ khác (đơn, khách, mật khẩu): chỉ chủ sổ.
+    match /{path=**} {
+      allow read, write: if isOwner();
+    }
+  }
+}

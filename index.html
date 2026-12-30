@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Sổ đơn bánh</title>
+<meta name="description" content="Sổ ghi đơn bánh, xem bằng mật khẩu.">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1f130d);--ink:light-dark(#2c1810,#fdf0dc);--soft:light-dark(#705a50,#c9b3a1);--line:light-dark(#e8dfd8,#443127);--band:light-dark(#ffd43b,#574000);--field:light-dark(#fff,#2b1c14);--btn:light-dark(#2c1810,#ffd43b);--btnk:light-dark(#fff,#2c1810);--hot:light-dark(#c4174a,#ff8dab)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Be Vietnam Pro",system-ui,sans-serif;overflow-x:clip;padding-bottom:88px}
+h1,h2,h3,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
+h1{font-size:32px;line-height:1.05;font-weight:800;letter-spacing:-.02em}h2{font-size:22px;line-height:1.2;font-weight:800;letter-spacing:-.01em}
+button,input,textarea,select{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border:1.5px solid currentColor;border-radius:10px;background:none;font-weight:700;cursor:pointer}
+button.main{background:var(--btn);color:var(--btnk);border-color:var(--btn)}button.quiet{border-color:transparent;padding:0 10px;text-decoration:underline;text-underline-offset:3px}button.hot{color:var(--hot)}
+button:disabled{opacity:.45;cursor:default}
+input,textarea,select{width:100%;min-height:44px;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--field)}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+label{display:block;font-weight:700}.soft{color:var(--soft);font-size:14px}.hot{color:var(--hot)}[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body class="boot">
+<style>
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:16px max(16px,4vw)}
+header h1{margin-right:auto}header select{width:auto;max-width:46vw;font-weight:700}
+@media(max-width:480px){header h1{flex:1 0 100%}header select{flex:1;max-width:none}}
+main{display:grid;grid-template-columns:minmax(0,1fr)}
+#enter{background:var(--band);padding:22px max(16px,4vw) 26px;display:grid;gap:12px;align-content:start}
+#enter h2{margin-bottom:2px}#paste{min-height:148px;resize:vertical;border-color:transparent}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#preview{display:grid;gap:10px}
+#preview li{background:var(--field);border-radius:12px;padding:12px 14px;display:grid;gap:6px}
+#preview b{font-size:17px}#preview .it{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+#preview select{margin-top:2px}
+</style>
+<header>
+  <h1>Sổ đơn bánh</h1>
+  <select id="list" aria-label="Danh sách đang mở" hidden></select>
+  <button id="share" hidden>Chia sẻ</button>
+  <button id="manage">Quản lý</button>
+</header>
+<style>
+#gate{background:var(--band);padding:clamp(36px,9vh,96px) max(16px,4vw);min-height:calc(100dvh - 120px)}
+#gate form{display:grid;gap:14px;max-width:420px}#gate h2{font-size:28px}#gate input[type=password],#gate input[type=text]{border-color:transparent;margin-top:4px;font-weight:400}
+body.boot main,body.boot #bar,body.view #enter,body.view #manage,body.view #share,body.view [data-edit],body.lock main,body.lock #bar,body.lock #list,body.lock #manage,body.lock #share,body.boot #manage{display:none}
+body.view main{display:block}body.view #out{max-width:900px;margin:auto}body:not(.lock) #gate{display:none}body.boot #wait{display:block}#wait{display:none;padding:24px max(16px,4vw)}
+</style>
+<p id="wait" class="soft">Đang mở sổ…</p>
+<section id="gate" aria-labelledby="h-gate"><form id="f-gate">
+  <h2 id="h-gate">Nhập mật khẩu để xem đơn</h2>
+  <p id="g-info">Hỏi chủ sổ nếu bạn chưa có mật khẩu.</p>
+  <div id="g-form" class="stackit" style="display:grid;gap:14px">
+    <label>Mật khẩu<input id="g-pw" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <div><label class="tick"><input type="checkbox" id="g-show">Hiện mật khẩu</label><label class="tick"><input type="checkbox" id="g-keep">Nhớ trên máy này</label></div>
+    <div><button class="main" id="g-go">Xem danh sách</button></div>
+  </div>
+  <p id="g-msg" role="alert" style="font-weight:700"></p>
+  <div id="g-owner" hidden style="border-top:1px solid color-mix(in srgb,var(--ink) 30%,transparent);padding-top:14px">
+    <p id="g-who">Bạn là chủ sổ?</p>
+    <div class="row"><button type="button" class="quiet" id="g-in" style="padding:0">Đăng nhập bằng Google</button><button type="button" class="quiet" id="g-out" style="padding:0" hidden>Đăng xuất</button></div>
+  </div>
+</form></section>
+<p id="warn" role="alert" hidden style="margin:0;padding:14px max(16px,4vw);background:var(--hot);color:var(--bg);font-weight:700">Cảnh báo: người lạ đang đọc được đơn hàng. Vào Firebase, mục Firestore, thẻ Rules, dán nội dung file firestore.rules rồi bấm Publish.</p>
+<main>
+<section id="enter" aria-labelledby="h-enter">
+  <div><h2 id="h-enter">Thêm đơn</h2><label for="paste" class="soft" style="color:inherit;font-weight:500">Dán tin nhắn đặt bánh, một hoặc nhiều khách cùng lúc</label></div>
+  <textarea id="paste" spellcheck="false" autocomplete="off" placeholder="Nguyễn Lan (Zalo) 0912345678&#10;2 crep sầu&#10;1 dừa nướng"></textarea>
+  <ul id="preview" aria-live="polite"></ul>
+  <div class="row"><button id="add" class="main" disabled>Thêm vào danh sách</button><button id="clear" class="quiet" hidden>Xóa ô nhập</button></div>
+</section>
+
+<div id="out">
+<style>
+#out>section{padding:26px max(16px,4vw)}#out>section+section{border-top:1px solid var(--line)}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-bottom:10px}.top h2{margin-right:auto}
+#total{font-size:17px}#total strong{font-size:34px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
+#board li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:2px 12px;padding:12px 0;border-top:1px solid var(--line);align-items:start}
+#board .n{font-size:30px;font-weight:800;line-height:1;text-align:right;font-variant-numeric:tabular-nums}
+#board .cakes{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 4px}
+.cake{width:24px;height:20px;border-radius:5px 5px 3px 3px;border:1px solid color-mix(in srgb,var(--ink) 38%,transparent)}
+.empty{padding:22px 0;max-width:46ch}
+</style>
+<section aria-labelledby="h-board">
+  <div class="top"><h2 id="h-board">Cần làm</h2><button id="copy" class="quiet">Chép danh sách</button></div>
+  <p id="total"></p>
+  <ul id="board"></ul>
+</section>
+<style>
+#find{max-width:260px}
+#people li{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:0 8px;padding:12px 0;border-top:1px solid var(--line)}
+#people .i{color:var(--soft);font-variant-numeric:tabular-nums}#people b{font-size:17px}
+#people .meta{overflow-wrap:anywhere}
+</style>
+<section aria-labelledby="h-people" id="s-people">
+  <div class="top"><h2 id="h-people">Khách</h2><input id="find" type="search" placeholder="Tìm tên, số, loại bánh" aria-label="Tìm trong danh sách khách"></div>
+  <ol id="people"></ol>
+</section>
+</div>
+</main>
+
+<style>
+#bar{position:fixed;inset:auto 0 0;display:flex;align-items:center;gap:12px;padding:10px max(16px,4vw) calc(10px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line);z-index:2}
+#bar p{margin-right:auto;font-weight:700}
+#toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;width:max-content;max-width:calc(100vw - 32px);padding:6px 8px 6px 16px;border-radius:12px;background:var(--ink);color:var(--bg);z-index:3}
+#toast span{padding:7px 8px 7px 0}
+dialog{width:min(520px,100%);max-width:none;max-height:92dvh;margin:auto;padding:22px 20px;border:0;border-radius:18px;background:var(--bg);color:var(--ink);overflow:auto}
+dialog::backdrop{background:#1a0d06a6}
+dialog form,dialog .stackit{display:grid;gap:14px}dialog label input,dialog label textarea,dialog label select{margin-top:4px;font-weight:400}
+.tick{display:flex;gap:12px;align-items:center;min-height:44px;font-weight:500}.tick input{width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--hot);flex:none}
+.seg label{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;border:1.5px solid var(--line);border-radius:10px;cursor:pointer}.seg label:has(:checked){border-color:var(--ink);background:var(--band)}.seg input{width:20px;min-height:20px;height:20px;margin:0;accent-color:var(--ink);flex:none}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+hr{width:100%;border:0;border-top:1px solid var(--line);margin:4px 0}
+#learned li{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line)}#learned span{margin-right:auto}
+dialog h2:focus{outline:0}
+@media(max-width:560px){#toast{bottom:auto;top:12px}dialog{margin:auto 0 0;border-radius:18px 18px 0 0;padding-bottom:calc(22px + env(safe-area-inset-bottom,0px))}}
+@media(min-width:900px){main{grid-template-columns:minmax(340px,5fr) 8fr}#enter{position:sticky;top:0;min-height:calc(100dvh - 76px)}}
+</style>
+<div id="bar"><p id="sum" aria-live="polite">Đang mở sổ…</p><button id="word" class="main" disabled>Xuất</button></div>
+<div id="toast" role="status" hidden><span></span><button class="quiet" hidden>Hoàn tác</button></div>
+
+<dialog id="d-word" aria-labelledby="t-word"><form id="f-word">
+  <h2 id="t-word" tabindex="-1" autofocus>Xuất danh sách</h2>
+  <div class="two seg" id="w-kind" role="radiogroup" aria-label="Kiểu xuất"><label><input type="radio" name="kind" id="w-asWord" value="word" checked>File Word</label><label><input type="radio" name="kind" id="w-asText" value="text">Văn bản</label></div>
+  <label id="w-textbox" hidden>Mỗi dòng một loại bánh và số lượng<textarea id="w-text" readonly spellcheck="false"></textarea></label>
+  <label id="w-titlebox">Tiêu đề<input id="w-title" autocomplete="off"></label>
+  <div id="w-ticks">
+    <label class="tick"><input type="checkbox" id="w-byCake">Bảng theo loại bánh</label>
+    <label class="tick"><input type="checkbox" id="w-byCustomer">Bảng theo từng khách</label>
+    <label class="tick"><input type="checkbox" id="w-phone">Thêm cột số điện thoại</label>
+    <label class="tick"><input type="checkbox" id="w-notes">Ghi chú và kênh đặt (zl, fb, tiktok)</label>
+    <label class="tick"><input type="checkbox" id="w-phoneCheck">Mục nhắc số điện thoại sai</label>
+  </div>
+  <p id="w-msg" class="soft" role="status"></p>
+  <div class="row"><button class="main" id="w-go">Tải file Word</button><button type="button" class="quiet" data-close>Đóng</button></div>
+</form></dialog>
+
+<dialog id="d-share" aria-labelledby="t-share"><form id="f-share">
+  <h2 id="t-share" tabindex="-1" autofocus>Cho xem bằng mật khẩu</h2>
+  <p>Người có link và nhập đúng mật khẩu sẽ xem được mọi danh sách, không sửa được gì. Họ không cần tài khoản.</p>
+  <p id="s-state" style="font-weight:700"></p>
+  <label>Mật khẩu<input id="s-pw" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="100"></label>
+  <div class="row"><button type="button" id="s-new">Tạo mật khẩu khác</button><button type="button" id="s-copy">Chép mật khẩu</button></div>
+  <p class="soft">Nếu tự đặt, dùng ít nhất 8 ký tự và đừng dùng lại mật khẩu của tài khoản khác.</p>
+  <label class="tick"><input type="checkbox" id="s-phone">Cho xem cả số điện thoại khách</label>
+  <p id="s-msg" role="status" class="hot"></p>
+  <div class="row"><button class="main" id="s-go">Bật</button><button type="button" id="s-link">Chép link</button><button type="button" class="quiet" data-close>Đóng</button><button type="button" class="quiet hot" id="s-off" style="margin-left:auto">Tắt xem</button></div>
+</form></dialog>
+
+<dialog id="d-edit" aria-labelledby="t-edit"><form id="f-edit">
+  <h2 id="t-edit" tabindex="-1" autofocus>Sửa đơn</h2>
+  <label>Tên khách<input id="e-name" autocomplete="off"></label>
+  <div class="two"><label>Số điện thoại<input id="e-phone" inputmode="tel" autocomplete="off"></label>
+  <label>Kênh đặt<select id="e-via"><option value="">Không ghi</option><option value="zl">Zalo</option><option value="fb">Facebook</option><option value="tiktok">TikTok</option><option value="ig">Instagram</option></select></label></div>
+  <label>Ghi chú<input id="e-note" autocomplete="off"></label>
+  <label>Bánh, mỗi dòng một loại<textarea id="e-items" rows="5" spellcheck="false"></textarea></label>
+  <p id="e-msg" class="soft" role="status"></p>
+  <div class="row"><button class="main">Lưu đơn</button><button type="button" class="quiet" data-close>Đóng</button><button type="button" class="quiet hot" id="e-del" style="margin-left:auto">Xóa đơn</button></div>
+</form></dialog>
+
+<dialog id="d-manage" aria-labelledby="t-manage"><div class="stackit">
+  <h2 id="t-manage" tabindex="-1" autofocus>Quản lý danh sách</h2>
+  <form id="f-new"><label>Tạo danh sách mới<input id="m-new" autocomplete="off"></label><div><button class="main">Tạo danh sách</button></div></form>
+  <div id="m-cur" class="stackit"><hr>
+  <form id="f-name"><label>Tên danh sách đang mở<input id="m-name" autocomplete="off"></label><div class="row"><button>Đổi tên</button><button type="button" class="quiet hot" id="m-del">Xóa danh sách này</button></div></form></div>
+  <div id="m-learn"><hr><h3 style="margin:10px 0 6px">Tên bánh bạn đã dạy</h3><ul id="learned"></ul></div>
+  <hr>
+  <div><h3 style="margin:0 0 6px">Sao lưu</h3>
+    <div class="row"><button type="button" id="m-export">Tải bản sao lưu</button><button type="button" id="m-pick">Nhập bản sao lưu</button><input type="file" id="m-file" accept=".json,application/json" hidden></div>
+    <div id="m-import" hidden style="margin-top:12px"><p id="m-found"></p><button type="button" class="main" id="m-load" style="margin-top:8px">Nhập vào sổ</button></div>
+    <p id="m-msg" class="hot" role="status"></p></div>
+  <hr>
+  <p class="soft" id="m-email"></p>
+  <div class="row"><button type="button" class="quiet" data-close style="padding:0">Đóng</button><button type="button" class="quiet hot" id="m-out" style="margin-left:auto">Đăng xuất</button></div>
+</div></dialog>
+
+<script src="config.js"></script>
+<script src="cloud.js"></script>
+<script src="parse.js"></script>
+<script src="word.js"></script>
+<script src="share.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
