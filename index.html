@@ -148,6 +148,17 @@ dialog h2:focus{outline:0}
   <div class="row"><button class="main" id="w-go">Tải file Word</button><button type="button" class="quiet" data-close>Đóng</button></div>
 </form></dialog>
 
+<style>
+#x-get{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1.5px solid currentColor;border-radius:10px;font-weight:700;color:inherit;text-decoration:none}
+#x-name{font-weight:700;overflow-wrap:anywhere}
+</style>
+<dialog id="d-file" aria-labelledby="t-file"><div class="stackit">
+  <h2 id="t-file" tabindex="-1" autofocus>File đã sẵn sàng</h2>
+  <p id="x-name"></p>
+  <p id="x-where"></p>
+  <div class="row"><button type="button" class="main" id="x-share" hidden>Lưu hoặc gửi file</button><a id="x-get">Tải về máy</a><button type="button" class="quiet" data-close>Đóng</button></div>
+</div></dialog>
+
 <dialog id="d-share" aria-labelledby="t-share"><form id="f-share">
   <h2 id="t-share" tabindex="-1" autofocus>Chia sẻ bằng mật khẩu</h2>
   <div class="two seg" role="radiogroup" aria-label="Loại mật khẩu"><label><input type="radio" name="who" id="s-asView" checked>Người xem</label><label><input type="radio" name="who" id="s-asEdit">Người sửa</label></div>
@@ -207,10 +218,10 @@ dialog h2:focus{outline:0}
   <div class="row"><button type="button" class="quiet" data-close style="padding:0">Đóng</button><button type="button" class="quiet" id="m-token">Đổi mã GitHub</button><button type="button" class="quiet hot" id="m-out" style="margin-left:auto">Đăng xuất</button></div>
 </div></dialog>
 
-<script src="share.js?v=4"></script>
-<script src="github.js?v=4"></script>
-<script src="parse.js?v=4"></script>
-<script src="word.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="share.js?v=5"></script>
+<script src="github.js?v=5"></script>
+<script src="parse.js?v=5"></script>
+<script src="word.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

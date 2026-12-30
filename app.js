@@ -276,11 +276,32 @@ $('learned').onclick = async e => {
 };
 
 // ---------- export: a Word file, or plain text to paste ----------
-const download = (filename, data) => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([data])); a.download = filename;
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+// A page cannot tell whether the browser really kept a file, so it hands the file over and says where to look.
+const TYPES = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', json: 'application/json' };
+const UA = navigator.userAgent;
+const IOS = /iPhone|iPad|iPod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const PHONE = IOS || /Android/i.test(UA);
+const INSIDE = /Zalo|FBAN|FBAV|FB_IAB|Instagram|KAKAOTALK|NAVER|Line\/|TikTok|musical_ly|; wv\)/i.test(UA);   // opened inside another app
+let outFile = null, fileUrl = '';
+function offerFile(filename, data) {
+  outFile = new File([data], filename, { type: TYPES[filename.split('.').pop()] || '' });
+  if (fileUrl) URL.revokeObjectURL(fileUrl);
+  fileUrl = URL.createObjectURL(outFile);
+  $('x-get').href = fileUrl; $('x-get').download = filename; $('x-name').textContent = filename;
+  let share = false;
+  try { share = PHONE && !!navigator.canShare?.({ files: [outFile] }); } catch { /* not offered */ }
+  $('x-share').hidden = !share;
+  $('x-where').textContent = INSIDE ? 'Trang đang mở bên trong một ứng dụng khác như Zalo hoặc Facebook, nên thường không lưu được file. Bấm dấu ⋯ ở góc màn hình, chọn mở bằng Safari hoặc Chrome, rồi xuất lại.'
+    : share ? `Bấm Lưu hoặc gửi file, rồi chọn ${IOS ? 'Lưu vào Tệp' : 'nơi lưu'}, hoặc chọn Zalo để gửi luôn.${IOS ? ' Nếu bấm Tải về máy, file nằm trong ứng dụng Tệp, mục Tải về.' : ''}`
+    : IOS ? 'Bấm Tải về máy. File nằm trong ứng dụng Tệp, mục Tải về.'
+    : PHONE ? 'Bấm Tải về máy. File nằm trong ứng dụng Files (Tệp), mục Tải xuống.'
+    : 'File đang được tải về thư mục Downloads (Tải xuống). Bấm Ctrl + J để xem các file vừa tải. Nếu không thấy, bấm Tải về máy.';
+  $('d-file').showModal();
+  if (!PHONE) $('x-get').click();
+}
+$('x-share').onclick = async () => {
+  try { await navigator.share({ files: [outFile] }); $('d-file').close(); }
+  catch (e) { if (e?.name !== 'AbortError') $('x-where').textContent = 'Máy này không gửi được file kiểu này. Bấm Tải về máy.'; }
 };
 const OPTS = ['byCake', 'byCustomer', 'phone', 'notes', 'phoneCheck'];
 let lib;
@@ -321,8 +342,7 @@ $('f-word').onsubmit = async e => {
   try {
     const d = await loadLib();
     const blob = await d.Packer.toBlob(buildWord(d, { title, orders, names: names(), opts }, { tally, countOf, phoneProblem }));
-    download(fileName(title), blob);
-    $('d-word').close(); toast(`Đã xuất ${fileName(title)}`);
+    $('d-word').close(); offerFile(fileName(title), blob);
   } catch (err) {
     $('w-msg').textContent = err?.message === 'lib' ? 'Chưa tải được phần tạo Word. Kiểm tra mạng rồi bấm lại.'
       : 'Chưa tạo được file. Bấm lại để thử.';
@@ -474,7 +494,7 @@ $('m-export').onclick = async () => {
   try {
     const out = { v: 1, cakes: learned, lists: [] };
     for (const l of lists) out.lists.push({ ...l, orders: (await db.collection(`lists/${l.id}/orders`).get()).docs.map(x => cleanOrder({ items: [], ...x.data(), id: x.id })) });
-    download('so-don-banh-sao-luu.json', JSON.stringify(out, null, 1));
+    $('d-manage').close(); offerFile('so-don-banh-sao-luu.json', JSON.stringify(out, null, 1));
   } catch { $('m-msg').textContent = 'Chưa tải được. Kiểm tra mạng rồi bấm lại.'; }
 };
 let incoming = null;
