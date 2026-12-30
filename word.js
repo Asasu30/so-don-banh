@@ -3,6 +3,8 @@ function buildWord(d, { title, orders, names, opts }, P) {
   const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, ShadingType, AlignmentType, BorderStyle, VerticalAlign, HeadingLevel, LevelFormat, Tab, TabStopType } = d;
   const FONT = 'Arial', FULL = 9638;
   const line = { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' }, borders = { top: line, bottom: line, left: line, right: line };
+  const spare = orders.find(o => o.spare), left = spare ? P.countOf(spare) : 0, people = orders.filter(o => o !== spare);
+  orders = left ? [spare, ...people] : people;
   const total = orders.reduce((a, o) => a + P.countOf(o), 0);
   const keep = s => s.replace(/ /g, '\u00A0');
 
@@ -30,7 +32,7 @@ function buildWord(d, { title, orders, names, opts }, P) {
 
   const out = [
     new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun(`Tổng hợp bánh ${title}`)] }),
-    new Paragraph({ spacing: { after: 200 }, children: [new TextRun(`Tổng cộng ${total} bánh, ${orders.length} khách`)] }),
+    new Paragraph({ spacing: { after: 200 }, children: [new TextRun(`Tổng cộng ${total} bánh, ${people.length} khách${left ? `, gồm ${left} bánh dư` : ''}`)] }),
   ];
 
   if (opts.byCake) {
@@ -53,11 +55,11 @@ function buildWord(d, { title, orders, names, opts }, P) {
       for (let i = 0; i < a.length; i += 2) o.push([new TextRun({ children: a[i + 1] ? [a[i], new Tab(), a[i + 1]] : [a[i]] })]);
       return o;
     };
-    const rows = orders.map((o, i) => {
+    const rows = orders.map(o => {
       const extra = opts.notes ? [o.note, o.via].filter(Boolean).join(', ') : '';
       const who = [new TextRun({ text: o.name || 'Chưa có tên', bold: true })];
       if (extra) who.push(new TextRun(` (${extra})`));
-      return [[String(i + 1)], [who], ...(opts.phone ? [[o.phone || '']] : []), pack(o.items.map(x => `${x.q} ${x.c}`)), [bold(String(P.countOf(o)))]];
+      return [[o === spare ? 'Dư' : String(people.indexOf(o) + 1)], [who], ...(opts.phone ? [[o.phone || '']] : []), pack(o.items.map(x => `${x.q} ${x.c}`)), [bold(String(P.countOf(o)))]];
     });
     out.push(opts.phone
       ? table([720, 2700, 1650, 3268, 1300], [0, 4], 40, ['STT', 'Khách', 'Điện thoại', 'Bánh đặt', 'Số lượng'], rows, ['', 'Tổng cộng', '', '', String(total)])

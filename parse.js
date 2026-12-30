@@ -182,6 +182,33 @@ const mergeItems = items => {
 };
 const countOf = o => o.items.reduce((a, i) => a + i.q, 0);
 
+// ---------- the spare card ----------
+// One order per list may be the spare card (spare: true). It stores its full stock; every other order remembers what it
+// took from it (took: [{c, q}]). What is left = stock - everything taken, so two people adding orders at once never clash.
+const amounts = items => { const m = new Map(); (items || []).forEach(({ c, q }) => m.set(c, (m.get(c) || 0) + q)); return m; };
+const asItems = m => [...m].filter(([, q]) => q > 0).map(([c, q]) => ({ c, q }));
+const takenBy = (orders, but) => amounts(orders.filter(o => !o.spare && o !== but).flatMap(o => o.took || []));
+const spareLeft = (stock, orders) => { const t = takenBy(orders); return asItems(new Map([...amounts(stock)].map(([c, q]) => [c, q - (t.get(c) || 0)]))); };
+// The stock to store so that exactly these cakes are left now.
+const stockFor = (left, orders, but) => mergeItems([...left, ...asItems(takenBy(orders, but))]);
+// Takes what it can from left (a Map, changed in place) and returns it.
+function takeSpare(items, left) {
+  const got = new Map();
+  for (const [c, q] of amounts(items)) { const n = Math.min(q, left.get(c) || 0); if (n > 0) { got.set(c, n); left.set(c, left.get(c) - n); } }
+  return asItems(got);
+}
+// After an edit: more of a cake takes more from the spare card, less gives back only what had come from it.
+function retake(before, items, left) {
+  const old = amounts(before.items), had = amounts(before.took), now = amounts(items), out = new Map();
+  for (const [c, q] of now) {
+    let t = Math.min(had.get(c) || 0, q);
+    const more = q - (old.get(c) || 0);
+    if (more > 0) { const n = Math.min(more, left.get(c) || 0); t += n; left.set(c, (left.get(c) || 0) - n); }
+    out.set(c, t);
+  }
+  return asItems(out);
+}
+
 // Same phone, same name, or one name ending in the other ("Phương Thảo", "Ngô Thị Phương Thảo").
 function findSame(o, orders) {
   const a = plain(o.name);
@@ -202,4 +229,4 @@ function tally(orders, names) {
   return [...m.values()].filter(r => r.q);
 }
 
-if (typeof module !== 'undefined') module.exports = { BASE_CAKES, norm, resolveCake, parseOrders, mergeItems, countOf, findSame, tally, phoneProblem, plain };
+if (typeof module !== 'undefined') module.exports = { BASE_CAKES, norm, resolveCake, parseOrders, mergeItems, countOf, findSame, tally, phoneProblem, plain, amounts, spareLeft, stockFor, takeSpare, retake };

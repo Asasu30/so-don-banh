@@ -101,6 +101,7 @@ body.view main{display:block}body.view #out{max-width:900px;margin:auto}body:not
 <style>
 #find{max-width:260px}
 #people li{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:0 8px;padding:12px 0;border-top:1px solid var(--line)}
+#people li.spare{background:color-mix(in srgb,var(--band) 28%,transparent);margin-inline:-10px;padding-inline:10px;border-radius:12px;border-color:transparent}#people .spare .i{color:var(--ink);font-weight:700}
 #people .i{color:var(--soft);font-variant-numeric:tabular-nums}#people b{font-size:17px}
 #people .meta{overflow-wrap:anywhere}
 </style>
@@ -184,6 +185,8 @@ dialog h2:focus{outline:0}
   <label>Kênh đặt<select id="e-via"><option value="">Không ghi</option><option value="zl">Zalo</option><option value="fb">Facebook</option><option value="tiktok">TikTok</option><option value="ig">Instagram</option></select></label></div>
   <label>Ghi chú<input id="e-note" autocomplete="off"></label>
   <label>Bánh, mỗi dòng một loại<textarea id="e-items" rows="5" spellcheck="false"></textarea></label>
+  <div><label class="tick"><input type="checkbox" id="e-spare">Đây là thẻ dư</label>
+  <p class="soft">Ghim lên đầu. Đơn mới có loại bánh trùng sẽ trừ vào đây trước, phần thiếu mới cộng vào tổng.</p></div>
   <p id="e-msg" class="soft" role="status"></p>
   <div class="row"><button class="main">Lưu đơn</button><button type="button" class="quiet" data-close>Đóng</button><button type="button" class="quiet hot" id="e-del" style="margin-left:auto">Xóa đơn</button></div>
 </form></dialog>
@@ -204,10 +207,10 @@ dialog h2:focus{outline:0}
   <div class="row"><button type="button" class="quiet" data-close style="padding:0">Đóng</button><button type="button" class="quiet" id="m-token">Đổi mã GitHub</button><button type="button" class="quiet hot" id="m-out" style="margin-left:auto">Đăng xuất</button></div>
 </div></dialog>
 
-<script src="share.js?v=3"></script>
-<script src="github.js?v=3"></script>
-<script src="parse.js?v=3"></script>
-<script src="word.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="share.js?v=4"></script>
+<script src="github.js?v=4"></script>
+<script src="parse.js?v=4"></script>
+<script src="word.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

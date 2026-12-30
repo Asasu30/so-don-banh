@@ -15,6 +15,10 @@ Trang ghi đơn bánh: dán tin nhắn đặt bánh, trang tự cộng số lư�
 5. **Nhập đơn cũ.** Bấm **Quản lý**, **Nhập bản sao lưu**, chọn file sao lưu, bấm **Nhập vào sổ**.
 6. **Chia sẻ.** Bấm **Chia sẻ**, chọn **Người xem** hoặc **Người sửa**, bấm **Bật**, rồi gửi link và mật khẩu.
 
+## Thẻ dư
+
+Bấm **Sửa** ở đơn chứa bánh dư, đánh dấu **Đây là thẻ dư**. Thẻ được ghim lên đầu. Khi có đơn mới, loại bánh nào có trong thẻ dư thì trừ vào đó trước, tổng không đổi. Phần thiếu mới cộng vào tổng. Xóa đơn thì số bánh đã lấy từ thẻ dư được trả lại.
+
 ## Ba mật khẩu và một mã
 
 | | Dùng để | Ai giữ |

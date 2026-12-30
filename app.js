@@ -10,7 +10,7 @@ let lists = [], orders = [], listId = remember('list'), stopOrders = null;
 let learned = { types: [], alias: {} };       // cakes and spellings the user has taught the page
 let picks = {};                                // unknown cake text -> chosen cake, while previewing
 let joins = {};                                // preview order -> existing order it is merged into
-let editing = null;
+let editing = null, spare = null;              // spare: the list's spare card, if it has one
 let viewer = false;                            // opened with the password, read only
 
 const colours = new Map(BASE_CAKES);
@@ -23,6 +23,10 @@ const save = (path, data) => db.doc(path).set(data);
 const drop = path => db.doc(path).delete();
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const strip = ({ id, ...d }) => d;
+// An order as it is stored.
+const toDoc = ({ id, stock, ...d }) => stock ? { ...d, items: stock } : d;
+const people = () => orders.filter(o => o !== spare);
+const numberOf = o => o === spare ? 'Dư' : people().indexOf(o) + 1;
 const orderPath = id => `lists/${listId}/orders/${id}`;
 
 function gotLists(a) {
@@ -32,10 +36,14 @@ function gotLists(a) {
 }
 // Stored values are data from elsewhere: keep only the fields and kinds the page expects.
 const text = x => typeof x === 'string' ? x : '';
+const cleanItems = a => a.filter(i => i && typeof i.c === 'string' && Number(i.q) > 0).map(i => ({ c: i.c, q: Math.round(Number(i.q)) }));
 const cleanOrder = o => ({ id: String(o.id), name: text(o.name), note: text(o.note), via: text(o.via), phone: text(o.phone), at: Number(o.at) || 0,
-  items: o.items.filter(i => i && typeof i.c === 'string' && Number(i.q) > 0).map(i => ({ c: i.c, q: Math.round(Number(i.q)) })) });
+  items: cleanItems(o.items), ...(o.spare === true ? { spare: true } : Array.isArray(o.took) && o.took.length ? { took: cleanItems(o.took) } : {}) });
 function gotOrders(a) {
   orders = a.filter(o => Array.isArray(o.items)).map(cleanOrder).sort((x, y) => (x.at || 0) - (y.at || 0) || (x.id < y.id ? -1 : 1));
+  // The spare card shows what is left; its full stock is kept beside it for saving.
+  spare = orders.find(o => o.spare) || null;
+  if (spare) { spare.stock = spare.items; spare.items = spareLeft(spare.stock, orders); orders = [spare, ...orders.filter(o => o !== spare)]; }
   drawAll(); drawPreview();
 }
 function openList(id) {
@@ -74,9 +82,9 @@ function drawLists() {
 }
 function drawAll() {
   const total = orders.reduce((a, o) => a + countOf(o), 0);
-  $('sum').textContent = !ready ? 'Đang mở sổ…' : `${total} bánh, ${orders.length} khách`;
+  $('sum').textContent = !ready ? 'Đang mở sổ…' : `${total} bánh, ${people().length} khách`;
   $('word').disabled = !orders.length; $('copy').hidden = !orders.length; $('find').hidden = orders.length < 2; $('s-people').hidden = !orders.length;
-  $('total').innerHTML = orders.length ? `<strong>${total}</strong> bánh cho ${orders.length} khách` : '';
+  $('total').innerHTML = orders.length ? `<strong>${total}</strong> bánh cho ${people().length} khách${spare && countOf(spare) ? `, gồm ${countOf(spare)} bánh dư` : ''}` : '';
   $('board').innerHTML = orders.length ? tally(orders, names()).map(r => `<li><span class="n">${r.q}</span><div><b>${esc(r.name)}</b>
     <div class="cakes" aria-hidden="true">${`<i class="cake" style="${cakeStyle(r.name)}"></i>`.repeat(Math.min(r.q, 60))}</div>
     <p class="soft">${r.who.map(w => esc(w.name || 'Chưa có tên').replace(/ /g, '&nbsp;') + (w.q > 1 ? `&nbsp;(x${w.q})` : '')).join(', ')}</p></div></li>`).join('')
@@ -85,13 +93,13 @@ function drawAll() {
 }
 function drawPeople() {
   const f = plain($('find').value);
-  const rows = orders.map((o, i) => [o, i]).filter(([o]) => !f || plain([o.name, o.note, o.via, o.phone, ...o.items.map(x => x.c)].join(' ')).includes(f));
-  $('people').innerHTML = rows.map(([o, i]) => {
+  const rows = orders.filter(o => !f || plain([o.name, o.note, o.via, o.phone, ...o.items.map(x => x.c)].join(' ')).includes(f));
+  $('people').innerHTML = rows.map(o => {
     const bad = phoneProblem(o.phone);
     const meta = [o.note, o.via, o.phone].filter(Boolean).map(esc).join(' · ');
-    return `<li><span class="i">${i + 1}</span><div><b>${esc(o.name || 'Chưa có tên')}</b>
+    return `<li${o === spare ? ' class="spare"' : ''}><span class="i">${numberOf(o)}</span><div><b>${esc(o.name || 'Chưa có tên')}</b>
       ${meta ? `<p class="soft meta">${meta}${bad ? ` <span class="hot">(${bad})</span>` : ''}</p>` : ''}
-      <p>${o.items.map(x => `${x.q}&nbsp;${esc(x.c).replace(/ /g, '&nbsp;')}`).join(', ')}</p></div>
+      <p>${o.items.map(x => `${x.q}&nbsp;${esc(x.c).replace(/ /g, '&nbsp;')}`).join(', ') || 'Đã hết bánh dư'}</p></div>
       <button class="quiet" data-edit="${esc(o.id)}" aria-label="Sửa đơn ${esc(o.name)}">Sửa</button></li>`;
   }).join('') || (orders.length ? '<li class="empty" style="display:block">Không tìm thấy khách nào.</li>' : '');
 }
@@ -107,17 +115,19 @@ function drawPreview() {
   $('add').disabled = !good.length || !ready;
   const n = good.reduce((a, o) => a + o.items.reduce((s, i) => s + i.q, 0), 0);
   $('add').textContent = good.length ? `Thêm ${good.length > 1 ? good.length + ' khách, ' : ''}${n} bánh` : 'Thêm vào danh sách';
+  const left = amounts(spare?.items);
   $('preview').innerHTML = parsed.map((o, i) => {
     const meta = [o.note, o.via, o.phone].filter(Boolean).map(esc).join(' · '), bad = phoneProblem(o.phone);
     const head = `<div><b>${esc(o.name || 'Chưa có tên')}</b>${meta ? ` <span class="soft">${meta}</span>` : ''}${bad ? ` <span class="hot">Số điện thoại ${bad}</span>` : ''}</div>`;
     if (!o.items.length) return `<li>${head}<p class="soft">Chưa thấy bánh nào nên dòng này sẽ được bỏ qua.</p></li>`;
-    const same = findSame(o, orders), k = keyOf(o, i);
+    const same = findSame(o, orders), k = keyOf(o, i), toSpare = same && same === spare && joins[k];
+    const got = toSpare ? [] : takeSpare(o.items.map(it => ({ c: cakeFor(it), q: it.q })), left);
     return `<li>${head}${o.items.map(it => {
       const note = it.how === 'near' ? `<span class="soft">đọc từ “${esc(it.raw)}”</span>` : '';
       if (it.how !== 'new') return `<div class="it"><span>${it.q} ${esc(it.name)}</span>${note}</div>`;
       return `<div><label for="p-${esc(it.key).replace(/ /g, '-')}-${i}"><span class="hot">${it.q} ${esc(it.raw)}</span> là loại nào?</label><select id="p-${esc(it.key).replace(/ /g, '-')}-${i}" data-pick="${esc(it.key)}">
         <option value="">Loại mới: ${esc(it.name)}</option>${names().map(x => `<option${picks[it.key] === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`;
-    }).join('')}${same ? `<label class="tick"><input type="checkbox" data-join="${esc(k)}" data-id="${esc(same.id)}"${joins[k] ? ' checked' : ''}>Đã có ${esc(same.name)} ở số ${orders.indexOf(same) + 1}. Gộp vào đơn đó</label>` : ''}</li>`;
+    }).join('')}${got.length ? `<p class="soft">Lấy từ thẻ dư: ${got.map(x => `${x.q} ${esc(x.c)}`).join(', ')}</p>` : ''}${same ? `<label class="tick"><input type="checkbox" id="j-${i}" data-join="${esc(k)}" data-id="${esc(same.id)}"${joins[k] ? ' checked' : ''}>Đã có ${esc(same.name)} ở ${same === spare ? 'thẻ dư' : 'số ' + numberOf(same)}. Gộp vào đơn đó</label>` : ''}</li>`;
   }).join('');
 }
 
@@ -148,6 +158,7 @@ $('preview').addEventListener('change', e => {
   const { pick, join, id } = e.target.dataset;
   if (pick !== undefined) picks[pick] = e.target.value;
   if (join !== undefined) { if (e.target.checked) joins[join] = id; else delete joins[join]; }
+  if (pick !== undefined || join !== undefined) { const id = e.target.id; drawPreview(); if (id) $(id)?.focus(); }
 });
 $('clear').onclick = () => { $('paste').value = ''; remember('draft', ''); picks = {}; joins = {}; drawPreview(); $('paste').focus(); };
 
@@ -161,20 +172,24 @@ $('add').onclick = async () => {
     const at = listId;
     await learn(good.flatMap(([o]) => o.items));
     let t = Math.max(Date.now(), ...orders.map(o => (o.at || 0) + 1));
-    const changed = new Map();
+    const changed = new Map(), left = amounts(spare?.items);
+    let used = 0;
     for (const [o, k] of good) {
       const items = o.items.map(i => ({ c: cakeFor(i), q: i.q }));
       const into = joins[k] && (changed.get(joins[k]) || orders.find(x => x.id === joins[k]));
+      const got = into?.spare ? [] : takeSpare(items, left);
+      used += countOf({ items: got });
+      const took = mergeItems([...(into?.took || []), ...got]);
       const rec = into
-        ? { ...into, items: mergeItems([...into.items, ...items]), phone: into.phone || o.phone, via: into.via || o.via, note: [into.note, o.note].filter(Boolean).join(', ') }
-        : { id: newId(), name: o.name, note: o.note, via: o.via, phone: o.phone, items: mergeItems(items), at: t++ };
+        ? { ...into, ...(into.spare ? { stock: mergeItems([...into.stock, ...items]) } : { took }), items: mergeItems([...into.items, ...items]), phone: into.phone || o.phone, via: into.via || o.via, note: [into.note, o.note].filter(Boolean).join(', ') }
+        : { id: newId(), name: o.name, note: o.note, via: o.via, phone: o.phone, items: mergeItems(items), at: t++, ...(took.length ? { took } : {}) };
       const path = `lists/${at}/orders/${rec.id}`;
-      undo.push(into ? () => save(path, strip(into)) : () => drop(path));
+      undo.push(into ? () => save(path, toDoc(into)) : () => drop(path));
       changed.set(rec.id, rec);
-      await save(path, strip(rec));
+      await save(path, toDoc(rec));
     }
     $('paste').value = ''; remember('draft', ''); picks = {}; joins = {};
-    toast(good.length === 1 ? `Đã thêm đơn ${good[0][0].name || 'chưa có tên'}` : `Đã thêm ${good.length} đơn`,
+    toast((good.length === 1 ? `Đã thêm đơn ${good[0][0].name || 'chưa có tên'}` : `Đã thêm ${good.length} đơn`) + (used ? `, lấy ${used} bánh từ thẻ dư` : ''),
       async () => { try { for (const f of undo.reverse()) await f(); toast('Đã hoàn tác'); } catch { failed(); } });
   } catch { failed(); }
   drawPreview();
@@ -196,27 +211,40 @@ $('people').onclick = e => {
   const id = e.target.dataset.edit, o = id && orders.find(x => x.id === id);
   if (!o) return;
   editing = o;
-  $('e-name').value = o.name; $('e-phone').value = o.phone; $('e-via').value = o.via; $('e-note').value = o.note;
+  $('e-name').value = o.name; $('e-phone').value = o.phone; $('e-via').value = o.via; $('e-note').value = o.note; $('e-spare').checked = o === spare;
   $('e-items').value = o.items.map(i => `${i.q} ${i.c}`).join('\n'); $('e-msg').textContent = '';
   $('d-edit').showModal();
 };
 $('f-edit').onsubmit = async e => {
   e.preventDefault();
   const read = parseOrders('x\n' + $('e-items').value, catalog()), items = read.flatMap(o => o.items);
-  if (!items.length) { $('e-msg').textContent = 'Ghi ít nhất một loại bánh, ví dụ: 2 Dừa nướng.'; return; }
+  const nowSpare = $('e-spare').checked;
+  if (!items.length && !nowSpare) { $('e-msg').textContent = 'Ghi ít nhất một loại bánh, ví dụ: 2 Dừa nướng.'; return; }
   if (read.length > 1 || read[0].note) { $('e-msg').textContent = 'Có dòng thiếu số lượng. Ghi như: 1 Dừa nướng.'; return; }
-  const before = editing;
+  const before = editing, was = spare, undo = [];
   try {
     picks = {}; await learn(items);
-    await save(orderPath(before.id), { ...strip(before), name: $('e-name').value.trim(), phone: phoneDigits($('e-phone').value), via: $('e-via').value, note: $('e-note').value.trim(), items: mergeItems(items.map(i => ({ c: i.name, q: i.q }))) });
+    const cakes = mergeItems(items.map(i => ({ c: i.name, q: i.q })));
+    const { stock, spare: _, took, ...rest } = before;
+    const next = { ...rest, name: $('e-name').value.trim(), phone: phoneDigits($('e-phone').value), via: $('e-via').value, note: $('e-note').value.trim(), items: cakes };
+    if (nowSpare) {
+      // The amounts typed are what should be left now.
+      next.spare = true; next.stock = stockFor(cakes, orders, before);
+      if (was && was !== before) { const { stock: a, spare: b, ...plainOrder } = was; undo.push([was.id, toDoc(was)]); await save(orderPath(was.id), strip(plainOrder)); }
+    } else if (was !== before) {
+      const t = retake(before, cakes, amounts(spare?.items));
+      if (t.length) next.took = t;
+    }
+    undo.push([before.id, toDoc(before)]);
+    await save(orderPath(before.id), toDoc(next));
     $('d-edit').close();
-    const path = orderPath(before.id);
-    toast('Đã lưu đơn', () => save(path, strip(before)).catch(failed));
+    const at = listId;
+    toast('Đã lưu đơn', async () => { try { for (const [id, d] of undo) await save(`lists/${at}/orders/${id}`, d); } catch { failed(); } });
   } catch { $('e-msg').textContent = 'Chưa lưu được. Kiểm tra mạng rồi bấm lại.'; }
 };
 $('e-del').onclick = async () => {
   const o = editing, path = orderPath(o.id);
-  try { await drop(path); $('d-edit').close(); toast(`Đã xóa đơn ${o.name}`, () => save(path, strip(o)).catch(failed)); }
+  try { await drop(path); $('d-edit').close(); toast(`Đã xóa đơn ${o.name}${o.took && spare ? `, trả ${countOf({ items: o.took })} bánh về thẻ dư` : ''}`, () => save(path, toDoc(o)).catch(failed)); }
   catch { $('e-msg').textContent = 'Chưa xóa được. Kiểm tra mạng rồi bấm lại.'; }
 };
 
@@ -238,7 +266,7 @@ $('m-del').onclick = async () => {
     for (const o of old) await drop(`lists/${l.id}/orders/${o.id}`);
     await drop(`lists/${l.id}`);
     $('d-manage').close();
-    toast(`Đã xóa danh sách ${l.title}`, async () => { try { await save(`lists/${l.id}`, strip(l)); for (const o of old) await save(`lists/${l.id}/orders/${o.id}`, strip(o)); openList(l.id); drawLists(); drawAll(); } catch { failed(); } });
+    toast(`Đã xóa danh sách ${l.title}`, async () => { try { await save(`lists/${l.id}`, strip(l)); for (const o of old) await save(`lists/${l.id}/orders/${o.id}`, toDoc(o)); openList(l.id); drawLists(); drawAll(); } catch { failed(); } });
   } catch { failed(); }
 };
 $('learned').onclick = async e => {
