@@ -1,6 +1,6 @@
 # Sổ đơn bánh
 
-Trang ghi đơn bánh: dán tin nhắn đặt bánh, trang tự cộng số lượng, xuất file Word hoặc văn bản. Người khác chỉ cần link và mật khẩu để xem.
+Trang ghi đơn bánh: dán tin nhắn đặt bánh, trang tự cộng số lượng, xuất file Word hoặc văn bản. Người khác chỉ cần link và mật khẩu để xem hoặc cùng sửa.
 
 Đơn được mã hóa rồi lưu trong file `so.json`, ở nhánh `data` của chính kho này. Không có mật khẩu thì không đọc được.
 
@@ -13,14 +13,15 @@ Trang ghi đơn bánh: dán tin nhắn đặt bánh, trang tự cộng số lư�
 3. **Tạo mã GitHub.** Trên trang, bấm **Mở sổ để nhập đơn**, rồi **Tạo mã trên GitHub**. Ở **Repository access** chọn **Only select repositories** và chọn đúng kho này. Kiểm tra **Contents** đang là **Read and write**. Bấm **Generate token** và chép mã.
 4. **Tạo sổ.** Dán mã vào trang, bấm **Tiếp tục**. Cất mật khẩu chủ sổ ở nơi an toàn, đánh dấu vào ô rồi bấm **Tạo sổ**.
 5. **Nhập đơn cũ.** Bấm **Quản lý**, **Nhập bản sao lưu**, chọn file sao lưu, bấm **Nhập vào sổ**.
-6. **Chia sẻ.** Bấm **Chia sẻ**, **Bật**, rồi gửi link và mật khẩu người xem.
+6. **Chia sẻ.** Bấm **Chia sẻ**, chọn **Người xem** hoặc **Người sửa**, bấm **Bật**, rồi gửi link và mật khẩu.
 
-## Hai mật khẩu và một mã
+## Ba mật khẩu và một mã
 
 | | Dùng để | Ai giữ |
 | --- | --- | --- |
 | Mã GitHub (`github_pat_…`) | Ghi đơn lên kho | Chỉ bạn, không gửi cho ai |
 | Mật khẩu chủ sổ | Mở toàn bộ sổ trên máy khác | Chỉ bạn, quên là không mở lại được |
+| Mật khẩu người sửa | Thêm, sửa, xóa đơn, thấy mọi số điện thoại | Chỉ người thật tin cậy |
 | Mật khẩu người xem | Xem danh sách, không sửa được | Gửi cho người bạn cho phép |
 
 Dùng thêm máy khác: mở trang, bấm **Mở sổ để nhập đơn**, dán mã GitHub và nhập mật khẩu chủ sổ.
@@ -29,6 +30,7 @@ Dùng thêm máy khác: mở trang, bấm **Mở sổ để nhập đơn**, dán
 
 - Người xem thấy bản mới khi tải lại trang. Nếu để mở, trang tự xem lại khoảng 3 phút một lần.
 - GitHub giữ lịch sử file. Đổi mật khẩu người xem thì mật khẩu cũ không mở được bản mới, nhưng vẫn mở được các bản cũ trong lịch sử.
+- Mật khẩu người sửa mở được cả mã GitHub của bạn. Muốn chặn hẳn một người sửa: đổi hoặc tắt mật khẩu người sửa, rồi vào GitHub tạo lại mã (Regenerate) và dán mã mới ở **Quản lý**, **Đổi mã GitHub**.
 - Mã GitHub có hạn. Khi hết hạn, trang hiện dải đỏ, bấm **Nhập mã mới**. Đơn chưa lưu vẫn giữ trên máy.
 - Thỉnh thoảng vào **Quản lý**, bấm **Tải bản sao lưu**.
 

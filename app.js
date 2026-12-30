@@ -304,15 +304,21 @@ $('f-word').onsubmit = async e => {
 
 // ---------- sharing with a password (owner) ----------
 const LINK = location.origin + location.pathname;
+const forEdit = () => $('s-asEdit').checked;
 function drawShare() {
-  const v = Book.view, on = !!v;
+  const e = forEdit(), v = e ? Book.edit : Book.view, on = !!v;
+  $('s-about').textContent = e ? 'Người có link và mật khẩu này thêm, sửa, xóa được đơn và thấy mọi số điện thoại. Chỉ đưa cho người thật tin cậy.' : 'Người có link và mật khẩu này xem được mọi danh sách, không sửa được gì.';
+  $('s-rule').textContent = `Nếu tự đặt, dùng ít nhất ${e ? 12 : 8} ký tự và đừng dùng lại mật khẩu của tài khoản khác.`;
+  $('s-phonebox').hidden = e;
   $('s-msg').textContent = ''; $('s-go').disabled = false;
   $('s-state').textContent = on ? 'Đang bật.' : 'Đang tắt. Đã có sẵn một mật khẩu mạnh, bấm Bật để dùng.';
   $('s-pw').value = on ? v.password : Lock.makePassword();
-  $('s-phone').checked = on ? v.phone : true;
+  $('s-phone').checked = Book.view ? Book.view.phone : true;
   $('s-go').textContent = on ? 'Lưu thay đổi' : 'Bật'; $('s-off').hidden = !on; $('s-link').hidden = !on;
 }
+$('s-asView').onchange = $('s-asEdit').onchange = drawShare;
 const copyText = async (t, ok, box, msg) => { try { await navigator.clipboard.writeText(t); msg.textContent = ''; toast(ok); } catch { box?.focus(); box?.select(); msg.textContent = box ? 'Chữ đã được chọn sẵn, bạn bấm Sao chép.' : t; } };
+const CUT = 'Người sửa cũ không đọc được bản mới nữa. Để họ không ghi được vào kho, vào Quản lý, Đổi mã GitHub, tạo lại mã rồi dán mã mới.';
 $('share').onclick = () => { drawShare(); $('d-share').showModal(); };
 $('s-new').onclick = () => { $('s-pw').value = Lock.makePassword(); };
 $('s-copy').onclick = () => copyText($('s-pw').value, 'Đã chép mật khẩu', $('s-pw'), $('s-msg'));
@@ -320,13 +326,17 @@ $('s-link').onclick = () => copyText(LINK, 'Đã chép link', null, $('s-msg'));
 $('f-share').onsubmit = async e => {
   e.preventDefault();
   const password = $('s-pw').value.trim(), phone = $('s-phone').checked;
-  if (password.length < 8) { $('s-msg').textContent = 'Mật khẩu cần ít nhất 8 ký tự.'; return; }
+  const ed = forEdit(), was = ed && Book.edit, least = ed ? 12 : 8;
+  if (password.length < least) { $('s-msg').textContent = `Mật khẩu cần ít nhất ${least} ký tự.`; return; }
+  if (password === (ed ? Book.view : Book.edit)?.password) { $('s-msg').textContent = 'Mật khẩu xem và mật khẩu sửa phải khác nhau.'; return; }
+  if (was && was.password === password) { $('d-share').close(); return; }
   $('s-go').disabled = true; $('s-state').textContent = 'Đang mã hóa và lưu…';
-  try { await Book.setView({ password, phone }); drawShare(); toast('Đã bật xem bằng mật khẩu'); }
+  try { await (ed ? Book.setEdit(password) : Book.setView({ password, phone })); drawShare(); toast(ed ? 'Đã bật mật khẩu người sửa' : 'Đã bật mật khẩu người xem'); if (was) $('s-msg').textContent = CUT; }
   catch (err) { drawShare(); $('s-msg').textContent = `${why(err)} App sẽ tự lưu lại khi được.`; }
 };
 $('s-off').onclick = async () => {
-  try { await Book.setView(null); $('d-share').close(); toast('Đã tắt. Người xem không mở được bản mới nữa.'); }
+  const ed = forEdit();
+  try { await (ed ? Book.setEdit(null) : Book.setView(null)); drawShare(); toast(ed ? 'Đã tắt mật khẩu người sửa' : 'Đã tắt mật khẩu người xem'); if (ed) $('s-msg').textContent = CUT; }
   catch (err) { $('s-msg').textContent = `${why(err)} App sẽ tự lưu lại khi được.`; }
 };
 
@@ -335,14 +345,14 @@ const why = e => ({
   offline: 'Không có mạng.', token: 'Mã GitHub sai hoặc đã hết hạn.', busy: 'GitHub đang giới hạn lượt truy cập, thử lại sau ít phút.',
   denied: 'Mã GitHub chưa có quyền ghi. Tạo lại mã với kho này và quyền Contents: Read and write.',
   norepo: `Không thấy kho ${Book.owner}/${Book.repo}.`, empty: 'Kho chưa có file nào.', password: 'Mật khẩu chủ sổ không đúng.',
-  full: 'Sổ đã đầy. Tải bản sao lưu rồi xóa bớt danh sách cũ.', gone: 'Không thấy file của sổ trên GitHub.',
+  revoked: 'Mật khẩu người sửa đã đổi hoặc đã tắt. Hỏi chủ sổ.', full: 'Sổ đã đầy. Tải bản sao lưu rồi xóa bớt danh sách cũ.', gone: 'Không thấy file của sổ trên GitHub.',
 }[e?.code] || `GitHub báo lỗi ${e?.status || ''}.`);
 let token = '', step = 1, fresh = false;
 function askOwner(retoken) {
   step = 1; token = ''; $('o-1').hidden = false; $('o-2').hidden = true; $('o-token').value = ''; $('o-msg').textContent = '';
   $('t-owner').textContent = retoken ? 'Đổi mã GitHub' : 'Mở sổ để nhập đơn'; $('o-go').textContent = retoken ? 'Lưu mã' : 'Tiếp tục'; $('o-go').disabled = false;
   $('o-repo').textContent = Book.repo;
-  $('o-link').href = `https://github.com/settings/personal-access-tokens/new?name=So+don+banh&description=Ghi+don+vao+kho+${encodeURIComponent(Book.repo)}&target_name=${encodeURIComponent(Book.owner)}&expires_in=366&contents=write`;
+  $('o-link').href = `https://github.com/settings/personal-access-tokens/new?name=So+don+banh&description=Ghi+don+vao+kho+${encodeURIComponent(Book.repo)}&expires_in=360&contents=write`;
   $('d-owner').showModal();
 }
 $('g-in').onclick = () => askOwner(false);
@@ -382,13 +392,13 @@ $('m-out').onclick = async () => {
 
 // ---------- reading with the password (visitor) ----------
 const seen = new Map();                        // list id -> opened list
-let box = null, viewKey = null;
+let box = null, editBox = null, viewKey = null;
 const mode = m => { document.body.className = m; };
 function gate(info, form) {
   // Nothing already opened stays on the page once it is locked again.
   seen.clear(); lists = []; orders = []; $('w-text').value = ''; drawLists(); drawAll();
   document.querySelectorAll('dialog[open]').forEach(d => { if (d.id !== 'd-owner') d.close(); });
-  mode('lock'); $('g-form').style.display = form ? 'grid' : 'none'; $('h-gate').textContent = form ? 'Nhập mật khẩu để xem đơn' : 'Chưa xem được sổ'; $('g-info').textContent = info;
+  mode('lock'); $('g-form').style.display = form ? 'grid' : 'none'; $('h-gate').textContent = form ? 'Nhập mật khẩu để mở sổ' : 'Chưa xem được sổ'; $('g-info').textContent = info;
 }
 async function unlock(key) {
   const d = box && await Book.openView(key, box);
@@ -406,12 +416,15 @@ async function look() {
   let file;
   try { file = await Book.fetchPublic(); }
   catch (e) { if (viewKey) $('sync').textContent = 'Chưa cập nhật được, đang hiện bản cũ'; else gate(why(e) + ' Tải lại trang để thử lại.', false); return; }
-  const old = box; box = file?.view || null;
-  if (!box) { viewKey = null; return gate('Chủ sổ chưa bật xem bằng mật khẩu, hoặc đã tắt.', false); }
+  const old = box; box = file?.view || null; editBox = file?.edit || null;
+  if (!box) {
+    if (!viewKey && document.body.className === 'lock' && $('g-form').style.display === 'grid' && editBox) return;
+    viewKey = null; return editBox ? gate('Hỏi chủ sổ nếu bạn chưa có mật khẩu.', true) : gate('Chủ sổ chưa bật chia sẻ bằng mật khẩu, hoặc đã tắt.', false);
+  }
   saved = Number(file.t) || 0; if (viewKey) stamp();
   if (old && old.d === box.d) return;
   const kept = remember('view');
-  if (viewKey && old.salt === box.salt && await unlock(viewKey)) return;
+  if (viewKey && old?.salt === box.salt && await unlock(viewKey)) return;
   if (kept && kept.salt === box.salt && await unlock(kept.key)) return;
   viewKey = null;
   gate(old ? 'Mật khẩu đã đổi. Hỏi chủ sổ mật khẩu mới.' : 'Hỏi chủ sổ nếu bạn chưa có mật khẩu.', true);
@@ -419,10 +432,11 @@ async function look() {
 $('g-show').onchange = e => { $('g-pw').type = e.target.checked ? 'text' : 'password'; };
 $('f-gate').onsubmit = async e => {
   e.preventDefault();
-  const pw = $('g-pw').value; if (!pw.trim() || !box) return;
+  const pw = $('g-pw').value; if (!pw.trim() || !(box || editBox)) return;
   $('g-go').disabled = true; $('g-msg').textContent = 'Đang mở…';
-  const { salt, iter } = box, key = await Lock.keyFrom(pw, salt, Math.min(Number(iter) || Lock.ITER, 5e6));
-  if (await unlock(key)) { $('g-msg').textContent = ''; $('g-pw').value = ''; if ($('g-keep').checked) remember('view', { salt, key }); }
+  const { salt, iter } = box || {}, key = box && await Lock.keyFrom(pw, salt, Math.min(Number(iter) || Lock.ITER, 5e6));
+  if (key && await unlock(key)) { $('g-msg').textContent = ''; $('g-pw').value = ''; if ($('g-keep').checked) remember('view', { salt, key }); }
+  else if (editBox && await Book.join(pw, editBox, $('g-keep').checked)) { location.reload(); return; }
   else { $('g-msg').textContent = 'Mật khẩu không đúng.'; $('g-pw').select(); }
   $('g-go').disabled = false;
 };
@@ -468,10 +482,11 @@ $('m-load').onclick = async () => {
 // ---------- start ----------
 const SYNC = { waiting: 'Chờ lưu…', saving: 'Đang lưu…', saved: 'Đã lưu lên GitHub' };
 function showStatus(s) {
+  if (s === 'revoked') { Book.leave(); remember('notice', s); location.reload(); return; }
   $('sync').textContent = SYNC[s] || 'Chưa lưu lên GitHub, đơn vẫn giữ trên máy này';
   const stuck = ['token', 'denied', 'full'].includes(s);
   $('warn').style.display = stuck ? 'flex' : 'none'; $('warn').hidden = !stuck;
-  if (stuck) { $('warn-t').textContent = why({ code: s }); $('warn-b').hidden = s === 'full'; }
+  if (stuck) { const ed = Book.role === 'edit'; $('warn-t').textContent = ed && s !== 'full' ? 'Mã GitHub của chủ sổ đã hết hạn. Báo chủ sổ đổi mã, đơn của bạn vẫn giữ trên máy này.' : why({ code: s }); $('warn-b').hidden = ed || s === 'full'; }
 }
 async function start() {
   $('paste').value = remember('draft') ?? '';
@@ -479,16 +494,17 @@ async function start() {
   drawAll(); drawPreview();
   if (!Lock.usable() || typeof CompressionStream === 'undefined') return gate('Trình duyệt này quá cũ để mở sổ. Cập nhật hoặc dùng Chrome, Safari bản mới.', false);
   if (!Book.owner) return gate('Trang này chỉ chạy trên GitHub Pages, ở địa chỉ dạng ten.github.io/ten-kho.', false);
-  if (Book.isOwner()) {
+  if (Book.signedIn()) {
     mode('');
     Book.onStatus = showStatus;
     try { await Book.open(); }
     catch (e) {
+      if (e.code === 'revoked') { Book.leave(); viewer = true; $('g-owner').hidden = false; await look(); if (document.body.className === 'lock') $('g-info').textContent = why(e); return; }
       if (e.code === 'token') { gate(why(e), false); $('g-owner').hidden = false; $('g-who').textContent = 'Tạo mã mới rồi bấm bên dưới.'; }
       else gate(why(e) + ' Tải lại trang để thử lại.', false);
       return;
     }
-    ready = true; $('share').hidden = false;
+    ready = true; $('share').hidden = $('m-token').hidden = Book.role === 'edit';
     db.doc('config/cakes').onSnapshot(s => {
       const d = s.exists ? s.data() : {};
       learned = { types: Array.isArray(d.types) ? d.types.filter(t => typeof t === 'string') : [], alias: { ...(d.alias || {}) } };
@@ -499,6 +515,7 @@ async function start() {
   }
   viewer = true; $('g-owner').hidden = false;
   await look();
+  if (remember('notice')) { $('g-msg').textContent = why({ code: remember('notice') }); remember('notice', null); }
   setInterval(() => { if (!document.hidden) look(); }, 180000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLook > 60000) look(); });
 }

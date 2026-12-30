@@ -16,6 +16,7 @@ const Lock = (() => {
     return s.replace(/(.{4})(?=.)/g, '$1-');
   }
   const newSalt = () => b64(random(16));
+  const newKey = () => b64(random(32));
   async function keyFrom(password, salt, iter = ITER) {
     const base = await crypto.subtle.importKey('raw', enc.encode(password.trim().normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
     return b64(new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(salt), iterations: iter }, base, 256)));
@@ -31,6 +32,6 @@ const Lock = (() => {
     try { return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv), additionalData: enc.encode(name) }, await load(key), unb64(box.d))); }
     catch { return null; }
   }
-  return { ITER, usable, makePassword, newSalt, keyFrom, seal, open };
+  return { ITER, usable, makePassword, newSalt, newKey, keyFrom, seal, open };
 })();
 if (typeof module !== 'undefined') module.exports = { Lock };

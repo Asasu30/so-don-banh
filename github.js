@@ -1,5 +1,8 @@
 // Where the book lives: one encrypted file, so.json, on the "data" branch of this site's own repository.
-// It holds two sealed copies: "owner" (everything, opened by the owner's password) and "view" (read only, opened by the viewers' password).
+//   book   everything, sealed with a random book key
+//   owner  the book key, sealed with the owner's password
+//   edit   the book key and a GitHub token, sealed with the editors' password (null while editing by others is off)
+//   view   a read-only copy, sealed with the viewers' password (null while viewing is off)
 const Book = (() => {
   const API = 'https://api.github.com', BRANCH = 'data', FILE = 'so.json';
   const host = location.hostname, first = location.pathname.split('/')[1];
@@ -7,7 +10,12 @@ const Book = (() => {
   const repo = first && !first.includes('.') ? first : host;
   const at = `/repos/${owner}/${repo}`;
 
-  const mine = { get: k => { try { return JSON.parse(localStorage.getItem('so.' + k)); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('so.' + k) : localStorage.setItem('so.' + k, JSON.stringify(v)); } catch { /* private window */ } } };
+  // Kept on this device; in this tab only when the person chose not to be remembered.
+  const box = () => { try { return sessionStorage.getItem('so.tab') ? sessionStorage : localStorage; } catch { return null; } };
+  const mine = {
+    get: k => { try { return JSON.parse(box().getItem('so.' + k)); } catch { return null; } },
+    set: (k, v) => { try { v == null ? box().removeItem('so.' + k) : box().setItem('so.' + k, JSON.stringify(v)); } catch { /* private window */ } },
+  };
 
   // ---------- small helpers ----------
   const toB64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); };
@@ -16,13 +24,13 @@ const Book = (() => {
   const zip = async text => toB64(await through(new TextEncoder().encode(text), new CompressionStream('gzip')));
   const unzip = async s => new TextDecoder().decode(await through(fromB64(s), new DecompressionStream('gzip')));
   const seal = async (key, name, value) => Lock.seal(key, name, await zip(JSON.stringify(value)));
-  const unseal = async (key, name, box) => { const t = box && await Lock.open(key, name, box); return t == null ? null : JSON.parse(await unzip(t)); };
+  const unseal = async (key, name, sealed) => { const t = sealed && await Lock.open(key, name, sealed); return t == null ? null : JSON.parse(await unzip(t)); };
   const fail = (code, status) => Object.assign(new Error(code), { code, status });
 
   async function call(path, { token = mine.get('token'), ...o } = {}) {
     let r;
     try {
-      r = await fetch(API + path, { cache: 'no-store', ...o, headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...o.headers } });
+      r = await fetch(API + path, { cache: 'no-store', signal: AbortSignal.timeout(15000), ...o, headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...o.headers } });
     } catch { throw fail('offline'); }
     if (r.status === 401) throw fail('token', 401);
     if (r.status === 429 || (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0')) throw fail('busy', r.status);
@@ -33,7 +41,10 @@ const Book = (() => {
   // ---------- the owner's copy, held in memory as path -> document ----------
   let docs = new Map(), base = new Map();     // base: what the file held at the last sync
   let view = null, baseView = null;           // {password, salt, key, phone} while viewing is on
-  let key = null, salt = null, sha = null;
+  let edit = null, baseEdit = null;           // {password, salt, key, token} while others may edit
+  let role = 'owner', key = null, salt = null;   // this device's own key, made from the owner's or the editors' password
+  let bookKey = null, turned = false;         // turned: a new book key waits to be saved
+  let sha = null, slots = {};                 // the owner and edit parts of the file as last seen
   let leaving = false;                        // the page is about to reload itself
   let dirty = false, busy = null, timer = 0, wait = 0;
   const subs = new Set();
@@ -62,17 +73,18 @@ const Book = (() => {
 
   // Unsent changes also stay on this device, sealed, so closing the page loses nothing.
   let keeping = Promise.resolve();
-  const keep = () => { keeping = keeping.then(async () => mine.set('pending', dirty ? { salt, ...await seal(key, 'pending', { docs: pack(docs), base: pack(base), view, baseView }) } : null)).catch(() => {}); return keeping; };
+  const keep = () => { keeping = keeping.then(async () => mine.set('pending', dirty ? { salt, ...await seal(key, 'pending', { docs: pack(docs), base: pack(base), view, baseView, edit, baseEdit, turned: turned ? bookKey : null }) } : null)).catch(() => {}); return keeping; };
   function changed() { dirty = true; status('waiting'); keep(); fire(); schedule(3000); }
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(() => push().catch(() => {}), ms); }
 
   // Three-way merge: what changed here since the last sync goes on top of what the file holds now.
-  function merge(theirs, theirView) {
+  function merge(theirs, theirView, theirEdit) {
     const out = new Map(theirs);
     for (const [p, v] of docs) if (!same(v, base.get(p))) out.set(p, v);
     for (const p of base.keys()) if (!docs.has(p)) out.delete(p);
     if (same(view, baseView)) view = theirView;
-    docs = out; base = new Map(theirs); baseView = theirView;
+    if (same(edit, baseEdit)) edit = theirEdit;
+    docs = out; base = new Map(theirs); baseView = theirView; baseEdit = theirEdit;
   }
   async function read(token) {
     const r = await call(`${at}/contents/${FILE}?ref=${BRANCH}`, { token });
@@ -81,13 +93,33 @@ const Book = (() => {
     const j = await r.json();
     return { sha: j.sha, file: JSON.parse(new TextDecoder().decode(fromB64(j.content))) };
   }
+  // What this device's key opens in a file: {k: book key, token?}. Files from before editors existed (v1) have no book key yet.
+  const slot = async file => {
+    if (role === 'edit') { const s = await unseal(key, 'slot-edit', file.edit); if (!s) throw fail('revoked'); return s; }
+    if (file.v === 1) return { data: await unseal(key, 'owner', file.owner) };
+    return unseal(key, 'slot-owner', file.owner);
+  };
+  async function contents(file) {
+    const s = await slot(file), data = s && (s.data || await unseal(s.k, 'book', file.book));
+    if (!data) throw fail('password');
+    return { data, k: s.k, token: s.token };
+  }
   // Takes in changes saved from another device.
   async function pull() {
-    const got = await read();
+    let got;
+    try { got = await read(); }
+    catch (e) { if (e.code !== 'token' || role !== 'edit' || !await freshToken()) throw e; got = await read(); }
     if (!got || got.sha === sha) return;
-    const data = await unseal(key, 'owner', got.file.owner);
-    if (!data) throw fail('password');
-    merge(data.docs, data.view); sha = got.sha; fire();
+    const { data, k, token } = await contents(got.file);
+    if (token && token !== mine.get('token')) mine.set('token', token);
+    if (!turned) { if (k) bookKey = k; else { bookKey = Lock.newKey(); turned = true; dirty = true; } }
+    merge(data.docs, data.view, data.edit || null); sha = got.sha; slots = { owner: got.file.owner, edit: got.file.edit }; fire();
+  }
+  // The owner replaced the GitHub token: an editor finds the new one in the public file.
+  async function freshToken() {
+    const file = await fetchPublic(), s = file && await slot(file);
+    if (!s?.token || s.token === mine.get('token')) return false;
+    mine.set('token', s.token); return true;
   }
   function forViewers() {
     const lists = many('lists').docs.map(l => ({ id: l.id, title: l.data().title, at: l.data().at, orders: many(`lists/${l.id}/orders`).docs.map(o => ({ ...o.data(), id: o.id, ...(view.phone ? {} : { phone: '' }) })) }));
@@ -105,8 +137,12 @@ const Book = (() => {
   }
   async function send() {
     status('saving');
-    const sentDocs = pack(docs).map(([p, v]) => [p, structuredClone(v)]), sentView = view;
-    const file = { v: 1, t: Date.now(), owner: { salt, iter: Lock.ITER, ...await seal(key, 'owner', { docs: sentDocs, view: sentView }) },
+    const sentDocs = pack(docs).map(([p, v]) => [p, structuredClone(v)]), sentView = view, sentEdit = edit, k = bookKey;
+    // Only the owner's device can write the two key slots; an editor's device passes them on unchanged.
+    const own = role === 'owner';
+    const file = { v: 2, t: Date.now(), book: await seal(k, 'book', { docs: sentDocs, view: sentView, edit: sentEdit }),
+      owner: own ? { salt, iter: Lock.ITER, ...await seal(key, 'slot-owner', { k }) } : slots.owner,
+      edit: !own ? slots.edit : sentEdit ? { salt: sentEdit.salt, iter: Lock.ITER, ...await seal(sentEdit.key, 'slot-edit', { k, token: sentEdit.token }) } : null,
       view: sentView ? { salt: sentView.salt, iter: Lock.ITER, ...await seal(sentView.key, 'view', forViewers()) } : null };
     const text = JSON.stringify(file);
     if (text.length > 950000) throw fail('full');
@@ -115,8 +151,9 @@ const Book = (() => {
     if (r.status === 404) throw fail('denied', 404);
     if (!r.ok) throw fail('github', r.status);
     sha = (await r.json()).content.sha;
-    base = new Map(sentDocs); baseView = sentView;
-    dirty = !same(pack(docs), sentDocs) || !same(view, sentView);
+    base = new Map(sentDocs); baseView = sentView; baseEdit = sentEdit; slots = { owner: file.owner, edit: file.edit };
+    if (k === bookKey) turned = false;
+    dirty = turned || !same(pack(docs), sentDocs) || !same(view, sentView) || !same(edit, sentEdit);
     await keep();
   }
   function push() {
@@ -126,7 +163,12 @@ const Book = (() => {
       try {
         for (let i = 0; ; i++) {
           try { await send(); break; }
-          catch (e) { if (e.code !== 'changed' || i > 3) throw e; sha = null; await pull(); }
+          catch (e) {
+            if (i > 3) throw e;
+            if (e.code === 'token' && role === 'edit' && await freshToken()) continue;
+            if (e.code !== 'changed') throw e;
+            sha = null; await pull();
+          }
         }
         wait = 0; status(dirty ? 'waiting' : 'saved');
       } catch (e) {
@@ -149,27 +191,38 @@ const Book = (() => {
   }
   async function create(token, password) {
     await makeBranch(token);
-    salt = Lock.newSalt(); key = await Lock.keyFrom(password, salt);
-    docs = new Map(); base = new Map(); view = baseView = null; sha = null;
+    role = 'owner'; salt = Lock.newSalt(); key = await Lock.keyFrom(password, salt); bookKey = Lock.newKey();
+    docs = new Map(); base = new Map(); view = baseView = edit = baseEdit = null; sha = null;
     mine.set('token', token);
     try { await send(); } catch (e) { mine.set('token', null); throw e; }
     mine.set('key', { key, salt });
   }
   async function enter(token, password) {
     const got = await read(token); if (!got) throw fail('gone');
-    const k = await Lock.keyFrom(password, got.file.owner.salt, got.file.owner.iter);
-    if (!await unseal(k, 'owner', got.file.owner)) throw fail('password');
-    mine.set('token', token); mine.set('key', { key: k, salt: got.file.owner.salt });
+    role = 'owner'; key = await Lock.keyFrom(password, got.file.owner.salt, got.file.owner.iter);
+    await contents(got.file);
+    mine.set('token', token); mine.set('key', { key, salt: got.file.owner.salt });
   }
-  const isOwner = () => !!(mine.get('token') && mine.get('key'));
+  // The editors' password: true when it opens the edit part of the public file.
+  async function join(password, sealed, keep) {
+    const k = await Lock.keyFrom(password, sealed.salt, Math.min(Number(sealed.iter) || Lock.ITER, 5e6));
+    const s = await unseal(k, 'slot-edit', sealed);
+    if (!s) return false;
+    try { keep ? sessionStorage.removeItem('so.tab') : sessionStorage.setItem('so.tab', '1'); } catch { /* private window */ }
+    mine.set('token', s.token); mine.set('key', { key: k, salt: sealed.salt, role: 'edit' });
+    return true;
+  }
+  const signedIn = () => !!(mine.get('token') && mine.get('key'));
   async function open() {
-    ({ key, salt } = mine.get('key'));
+    ({ key, salt, role = 'owner' } = mine.get('key'));
     const left = mine.get('pending'), old = left && left.salt === salt ? await unseal(key, 'pending', left) : null;
-    if (old) { docs = new Map(old.docs); base = new Map(old.base); view = old.view; baseView = old.baseView; dirty = true; }
+    if (old) { docs = new Map(old.docs); base = new Map(old.base); view = old.view; baseView = old.baseView; edit = old.edit || null; baseEdit = old.baseEdit || null; if (old.turned) { bookKey = old.turned; turned = true; } dirty = true; }
     try { await pull(); }
-    catch (e) { if (!old) throw e; status(e.code); }
+    catch (e) { if (!old || e.code === 'revoked') throw e; status(e.code); }
+    // After the owner enters a new token, editors get it too.
+    if (role === 'owner' && mine.get('newtoken')) { mine.set('newtoken', null); if (edit && edit.token !== mine.get('token')) { edit = { ...edit, token: mine.get('token') }; dirty = true; await keep(); } }
     if (dirty) schedule(500);
-    const look = () => { if (!document.hidden && !busy) pull().catch(e => { if (e.code === 'token') status('token'); }); };
+    const look = () => { if (!document.hidden && !busy) pull().catch(e => { if (e.code === 'token' || e.code === 'revoked') status(e.code); }); };
     setInterval(look, 60000); addEventListener('focus', look);
     addEventListener('online', () => { if (dirty) schedule(300); });
     addEventListener('beforeunload', e => { if (dirty && !leaving) e.preventDefault(); });
@@ -178,7 +231,12 @@ const Book = (() => {
     if (next) { const s = Lock.newSalt(); view = { ...next, salt: s, key: await Lock.keyFrom(next.password, s) }; } else view = null;
     dirty = true; await keep(); await flush();
   }
-  function leave() { leaving = true; ['token', 'key', 'pending'].forEach(k => mine.set(k, null)); }
+  // Changing or ending the editors' password also changes the book key, so a former editor cannot read later versions.
+  async function setEdit(password) {
+    if (password) { const s = Lock.newSalt(); edit = { password, salt: s, key: await Lock.keyFrom(password, s), token: mine.get('token') }; } else edit = null;
+    bookKey = Lock.newKey(); turned = true; dirty = true; await keep(); await flush();
+  }
+  function leave() { leaving = true; ['token', 'key', 'pending', 'newtoken'].forEach(k => mine.set(k, null)); try { sessionStorage.removeItem('so.tab'); } catch { /* private window */ } }
 
   // ---------- visitors ----------
   // The API is current but allows few anonymous reads an hour; the raw copy can lag a few minutes.
@@ -188,13 +246,13 @@ const Book = (() => {
       if (r.status === 404) return null;
       if (r.ok) return await r.json();
     } catch (e) { if (e.code === 'offline') throw e; }
-    const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${BRANCH}/${FILE}`, { cache: 'no-store' }).catch(() => { throw fail('offline'); });
+    const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${BRANCH}/${FILE}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) }).catch(() => { throw fail('offline'); });
     if (r.status === 404) return null;
     if (!r.ok) throw fail('busy', r.status);
     return r.json();
   }
-  const openView = (k, box) => unseal(k, 'view', box);
+  const openView = (k, sealed) => unseal(k, 'view', sealed);
 
-  return { owner, repo, db, isOwner, check, create, enter, open, flush, setView, leave, fetchPublic, openView,
-    get view() { return view; }, get dirty() { return dirty; }, setToken: t => { leaving = true; mine.set('token', t); }, hasKey: () => !!mine.get('key'), set onStatus(f) { status = f; } };
+  return { owner, repo, db, signedIn, check, create, enter, join, open, flush, setView, setEdit, leave, fetchPublic, openView,
+    get view() { return view; }, get edit() { return edit; }, get role() { return role; }, get dirty() { return dirty; }, setToken: t => { leaving = true; mine.set('token', t); mine.set('newtoken', true); }, hasKey: () => !!mine.get('key'), set onStatus(f) { status = f; } };
 })();

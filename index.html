@@ -51,13 +51,21 @@ body.boot main,body.boot #bar,body.view #enter,body.view #manage,body.view #shar
 body.view main{display:block}body.view #out{max-width:900px;margin:auto}body:not(.lock) #gate{display:none}body.boot #wait{display:block}#wait{display:none;padding:24px max(16px,4vw)}
 </style>
 <p id="wait" class="soft">Đang mở sổ…</p>
+<script>
+// If a file is missing or an old copy is mixed with a new one, say so instead of waiting forever.
+{
+  const stuck = () => { if (document.body.className === 'boot') document.getElementById('wait').textContent = 'Trang chưa tải đủ file mới. Bấm Ctrl+F5 (trên điện thoại: đóng tab rồi mở lại). Nếu vẫn vậy, kiểm tra kho đã có đủ 7 file chưa.'; };
+  addEventListener('error', stuck, true);
+  setTimeout(stuck, 20000);
+}
+</script>
 <section id="gate" aria-labelledby="h-gate"><form id="f-gate">
-  <h2 id="h-gate">Nhập mật khẩu để xem đơn</h2>
+  <h2 id="h-gate">Nhập mật khẩu để mở sổ</h2>
   <p id="g-info">Hỏi chủ sổ nếu bạn chưa có mật khẩu.</p>
   <div id="g-form" class="stackit" style="display:grid;gap:14px">
     <label>Mật khẩu<input id="g-pw" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
     <div><label class="tick"><input type="checkbox" id="g-show">Hiện mật khẩu</label><label class="tick"><input type="checkbox" id="g-keep">Nhớ trên máy này</label></div>
-    <div><button class="main" id="g-go">Xem danh sách</button></div>
+    <div><button class="main" id="g-go">Mở sổ</button></div>
   </div>
   <p id="g-msg" role="alert" style="font-weight:700"></p>
   <div id="g-owner" hidden style="border-top:1px solid color-mix(in srgb,var(--ink) 30%,transparent);padding-top:14px">
@@ -140,15 +148,16 @@ dialog h2:focus{outline:0}
 </form></dialog>
 
 <dialog id="d-share" aria-labelledby="t-share"><form id="f-share">
-  <h2 id="t-share" tabindex="-1" autofocus>Cho xem bằng mật khẩu</h2>
-  <p>Người có link và nhập đúng mật khẩu sẽ xem được mọi danh sách, không sửa được gì. Họ không cần tài khoản.</p>
+  <h2 id="t-share" tabindex="-1" autofocus>Chia sẻ bằng mật khẩu</h2>
+  <div class="two seg" role="radiogroup" aria-label="Loại mật khẩu"><label><input type="radio" name="who" id="s-asView" checked>Người xem</label><label><input type="radio" name="who" id="s-asEdit">Người sửa</label></div>
+  <p id="s-about"></p>
   <p id="s-state" style="font-weight:700"></p>
   <label>Mật khẩu<input id="s-pw" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="100"></label>
   <div class="row"><button type="button" id="s-new">Tạo mật khẩu khác</button><button type="button" id="s-copy">Chép mật khẩu</button></div>
-  <p class="soft">Nếu tự đặt, dùng ít nhất 8 ký tự và đừng dùng lại mật khẩu của tài khoản khác.</p>
-  <label class="tick"><input type="checkbox" id="s-phone">Cho xem cả số điện thoại khách</label>
+  <p class="soft" id="s-rule"></p>
+  <label class="tick" id="s-phonebox"><input type="checkbox" id="s-phone">Cho xem cả số điện thoại khách</label>
   <p id="s-msg" role="status" class="hot"></p>
-  <div class="row"><button class="main" id="s-go">Bật</button><button type="button" id="s-link">Chép link</button><button type="button" class="quiet" data-close>Đóng</button><button type="button" class="quiet hot" id="s-off" style="margin-left:auto">Tắt xem</button></div>
+  <div class="row"><button class="main" id="s-go">Bật</button><button type="button" id="s-link">Chép link</button><button type="button" class="quiet" data-close>Đóng</button><button type="button" class="quiet hot" id="s-off" style="margin-left:auto">Tắt</button></div>
 </form></dialog>
 
 <dialog id="d-owner" aria-labelledby="t-owner"><form id="f-owner">
@@ -195,10 +204,10 @@ dialog h2:focus{outline:0}
   <div class="row"><button type="button" class="quiet" data-close style="padding:0">Đóng</button><button type="button" class="quiet" id="m-token">Đổi mã GitHub</button><button type="button" class="quiet hot" id="m-out" style="margin-left:auto">Đăng xuất</button></div>
 </div></dialog>
 
-<script src="share.js"></script>
-<script src="github.js"></script>
-<script src="parse.js"></script>
-<script src="word.js"></script>
-<script src="app.js"></script>
+<script src="share.js?v=3"></script>
+<script src="github.js?v=3"></script>
+<script src="parse.js?v=3"></script>
+<script src="word.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
